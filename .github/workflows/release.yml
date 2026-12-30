@@ -44,4 +44,4 @@ jobs:
         run: |
           mapfile -t files < <(find dist -name '*.geode')
           test "${#files[@]}" -gt 0
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "How Many Frames Off? $GITHUB_REF_NAME" --notes-file changelog.md
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "Better How Many Frames Off? $GITHUB_REF_NAME" --notes-file changelog.md

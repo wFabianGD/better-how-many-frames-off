@@ -1,5 +1,8 @@
-// How Many Frames Off? (by taiagoglazer): when you die, finds the closest moment a click would have saved
-// you and tells you how many frames early or late you were, like "7.21 frames late".
+// Better How Many Frames Off?, by FabianGD. Based on How Many Frames Off? by taiagoglazer
+// (https://github.com/Grief618/how-many-frames-off), who wrote the original recording and replay.
+//
+// When you die, finds the closest moment a click would have saved you and tells you how many frames
+// early or late you were, like "7.21 frames late".
 //
 // How it works:
 //   1. On every physics tick the mod saves a snapshot of your player (the same
@@ -9,15 +12,16 @@
 //      clock had moved through the tick, so Click Between Frames' mid-tick clicks work too.
 //   2. When you die, it rewinds the player to a snapshot from shortly before and
 //      replays those calls with your real clicks, splitting a tick wherever a
-//      click landed inside it, the same way Click Between Frames does. If that replay doesn't die on the same tick you
-//      really did, it can't be trusted and nothing is shown.
+//      click landed inside it, the same way Click Between Frames does. If that replay
+//      doesn't die on the same tick you really did, it can't be trusted and nothing is shown.
 //   3. Then it moves your last click earlier and later, a whole tick at a time,
 //      until a replay survives. Then it narrows down (bisection) to the exact
 //      fraction of a tick where the click starts working.
 //   4. If you didn't click near the death at all, it does the same with an added
 //      click before the death instead.
 //
-//   Everything happens after you're already dead, so it can't change your attempt.
+//   This happens after you're already dead, so it can't change your attempt. The exception is the
+//   experimental noclip setting: there you're still playing, and everything is put back afterwards.
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
@@ -37,13 +41,20 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+#include "panel.hpp"
+#include "store.hpp"
+
+#include "gd_versions.hpp"  // last: it renames fields
 
 using namespace geode::prelude;
 
 namespace {
 
-constexpr int kPopupTag = 0xF7A3E;
 constexpr int kMaxTicks = 600;        // history kept, about 2.5 s at 240 TPS
 constexpr int kPhysicsTPS = 240;      // GD 2.2 physics ticks per second
 constexpr int kClickWindow = 150;     // a click this many ticks before death still counts as "your click"
@@ -52,6 +63,8 @@ constexpr int kPastTicks = 6;         // living this much longer means you clear
 constexpr int kMinSearchTicks = 32;   // always search at least this far, so debug can report bigger misses
 constexpr double kOwnInputTicks = 60;  // an input this recent (250 ms) can be the one to blame for the death
 constexpr double kOwnInputSlack = 0.5; // ...and is blamed over an invented click if it's as close, give or take this
+constexpr double kMaxWindow = 24;     // stop measuring how big the click window is here (100 ms)
+constexpr int kWindowBudgetMs = 350;  // ...or after this long, rather than freeze the game
 constexpr int kRefineSteps = 10;      // bisection steps, 1/1024 tick precision
 
 enum class OpType { Update, Collide, PostCollision, Rotate };
@@ -197,6 +210,9 @@ struct Activation {
     static Activation read(EnhancedGameObject* o) {
         return {o, o->m_activated, o->m_activatedByPlayer1, o->m_activatedByPlayer2};
     }
+    bool same(Activation const& o) const {
+        return activated == o.activated && byPlayer1 == o.byPlayer1 && byPlayer2 == o.byPlayer2;
+    }
     void apply() const {
         obj->m_activated = activated;
         obj->m_activatedByPlayer1 = byPlayer1;
@@ -275,7 +291,7 @@ struct OrbState {
     X(m_currentSlope2) X(m_preLastGroundObject) X(m_slopeAngle) X(m_slopeSlidingMaybeRotated) \
     X(m_collidedObject) X(m_lastGroundObject) X(m_collidingWithLeft) X(m_collidingWithRight) \
     X(m_maybeSavedPlayerFrame) X(m_scaleXRelated2) X(m_groundYVelocity) X(m_yVelocityRelated) \
-    X(m_scaleXRelated3) X(m_collidingBetweenSteps) X(m_scaleXRelated4) X(m_scaleXRelated5) \
+    X(m_scaleXRelated3) ONLY_GD_22091(X(m_collidingBetweenSteps)) X(m_scaleXRelated4) X(m_scaleXRelated5) \
     X(m_isCollidingWithSlope) X(m_isBallRotating) X(m_noPotentialSlope) X(m_currentPotentialSlope) \
     X(m_currentSlope) X(m_slopeCenterOffset) X(m_collidingWithSlopeId) X(m_slopeIsDownhill) \
     X(m_slopeAngleRadians) X(m_rotationSpeed) X(m_rotateSpeed) X(m_isRotating) X(m_ballSpinning) \
@@ -298,11 +314,11 @@ struct OrbState {
     X(m_lastLandTime) X(m_decelerationRamp) X(m_isRising) X(m_lastGroundXDeltaTime) \
     X(m_decreaseBoostSlide) X(m_isLocked) X(m_controlsDisabled) X(m_lastGroundedPos) \
     X(m_lastActivatedPortal) X(m_hasEverJumped) X(m_hasEverHitRing) X(m_totalTime) X(m_diagonalYStep) \
-    X(m_followRelated) X(m_followSampleTimer) X(m_stateOnGround) X(m_unusedFloatA80) X(m_stateBoostY) \
+    X(m_followRelated) X(m_followSampleTimer) X(m_stateOnGround) ONLY_GD_22091(X(m_unusedFloatA80)) X(m_stateBoostY) \
     X(m_stateBoostX) X(m_stateNoWallPush) X(m_stateScale) X(m_platformerXVelocity) X(m_holdingRight) \
     X(m_holdingLeft) X(m_leftPressedFirst) X(m_platformXMove) X(m_hasPlatformMomentum) \
     X(m_platformMomentum) X(m_forcedSlopeSlide) X(m_isSliding) X(m_slopeSpeedBonus) X(m_isOnIce) \
-    X(m_platformRideTime) X(m_wasTouchingGround) X(m_wasCollidingTopOrBottom) X(m_slopeJumpCount) \
+    X(m_platformRideTime) X(m_wasTouchingGround) ONLY_GD_22091(X(m_wasCollidingTopOrBottom)) X(m_slopeJumpCount) \
     X(m_slopeJumpResetTime) X(m_changedDirectionsTime) X(m_slopeEndTime) X(m_isMoving) \
     X(m_forcedSlideLeft) X(m_forcedSlideRight) X(m_lastSlideLeft) X(m_slideSlopeAngle) \
     X(m_stateNoAutoJump) X(m_stateDartSlide) X(m_stateHitHead) X(m_stateFlipGravity) X(m_gravityMod) \
@@ -504,7 +520,23 @@ struct Tick {
     std::vector<ObjState> objsHit; // the ones that changed again before collisions were checked
     std::vector<GameObject*> areaObjs; // objects area triggers are moving: GD checks these separately
     std::vector<Activation> acts; // which nearby orbs, pads and portals were already used
+
+    // A blank tick that uses the memory of an old one. There are hundreds of objects in each, so
+    // asking for new memory 240 times a second adds up.
+    static Tick reuse(Tick&& old) {
+        Tick t;
+        auto take = [](auto& to, auto& from) { from.clear(); to = std::move(from); };
+        take(t.outside, old.outside);
+        take(t.ops, old.ops);
+        take(t.buttons, old.buttons);
+        take(t.objs, old.objs);
+        take(t.objsHit, old.objsHit);
+        take(t.areaObjs, old.areaObjs);
+        take(t.acts, old.acts);
+        return t;
+    }
 };
+std::vector<Tick> g_spareTicks;  // from the attempts before
 
 struct State {
     std::deque<Tick> ticks;
@@ -522,8 +554,18 @@ struct State {
     bool markValid[2] = {false, false};
     float startPercent = 0.f; // where this run started (start position or checkpoint)
     bool loggedSkip = false;
+    int moveTick = -1;        // the tick you started moving on: stats count from here
+    float startX = 0.f, startY = 0.f;  // where you were shortly after that
+    bool startKnown = false;
+    bool off = false;         // the mod is turned off: record nothing
+    bool practice = false;    // practice runs don't count for the stats
     std::set<std::pair<int, GameObject*>> survived;  // hits that didn't kill you (noclip), by tick
+    bool noclipHit = false;   // the "death" being measured is one of those, and you're still playing
+    size_t hitButtons = 0;    // how many inputs its tick had before it
+    int lastHit = -1000;      // the tick of the last one
 };
+
+constexpr int kNewHitTicks = 24;  // noclip: this long without a hit before the next one counts
 
 State g;
 bool g_simulating = false;
@@ -535,6 +577,11 @@ int g_simTick = 0;
 std::map<int, std::vector<ObjState>> g_objPlan;
 std::map<int, std::vector<ObjState>> g_objStep;     // same, but only the ones that differ from the tick before
 std::map<int, std::vector<ObjState>> g_objPlanHit;  // same, changes just before collisions
+
+// Whether each orb, pad and portal was used during the replay window. One list per object, a new
+// entry whenever it changed. The first one with last >= t is what the first record from tick t on says.
+struct ActRun { int last; Activation act; };
+std::vector<std::vector<ActRun>> g_actPlan;
 
 // Diagnostics for the replay with your real inputs.
 struct Divergence {
@@ -561,14 +608,30 @@ bool tracksObject(GameObject* o) {
     }
 }
 
+// What the recorder remembers about an object, so it doesn't have to look it up on every tick.
+struct Known {
+    uint64_t seen = 0;  // the last capture it was in
+    int id = 0;         // to notice a different object at the same address
+    EnhancedGameObject* enhanced = nullptr;
+};
+std::unordered_map<GameObject*, Known> g_known;  // emptied for every level
+uint64_t g_capture = 0;
+
 void captureObjects(GJBaseGameLayer* layer, Tick& t) {
-    static std::unordered_set<GameObject*> seen;
-    seen.clear();
+    ++g_capture;
     float px = layer->m_player1->getPositionX();
     auto add = [&](GameObject* o) {
-        if (!o || !tracksObject(o) || std::abs(o->m_positionX - px) > kObjRange || !seen.insert(o).second) return;
+        if (!o || !tracksObject(o) || std::abs(o->m_positionX - px) > kObjRange) return;
+        auto [it, fresh] = g_known.try_emplace(o);
+        auto& k = it->second;
+        if (k.seen == g_capture) return;
+        k.seen = g_capture;
+        if (fresh || k.id != o->m_objectID) {
+            k.id = o->m_objectID;
+            k.enhanced = typeinfo_cast<EnhancedGameObject*>(o);
+        }
         t.objs.push_back(ObjState::read(o));
-        if (auto e = typeinfo_cast<EnhancedGameObject*>(o)) t.acts.push_back(Activation::read(e));
+        if (k.enhanced) t.acts.push_back(Activation::read(k.enhanced));
     };
     // What's on screen...
     int n = std::min<int>(layer->m_activeObjectsCount, static_cast<int>(layer->m_activeObjects.size()));
@@ -594,21 +657,47 @@ void captureObjects(GJBaseGameLayer* layer, Tick& t) {
     for (auto o : t.areaObjs) add(o);
 }
 
+bool settingShowWindow() { return Mod::get()->getSettingValue<bool>("show-window"); }
+bool settingShowTrend() { return Mod::get()->getSettingValue<bool>("show-trend"); }
+bool settingShowSpread() { return Mod::get()->getSettingValue<bool>("show-spread"); }
+bool settingShowPassRate() { return Mod::get()->getSettingValue<bool>("show-pass-rate"); }
+int settingPassRateRuns() { return static_cast<int>(Mod::get()->getSettingValue<int64_t>("pass-rate-runs")); }
 bool settingEnabled() { return Mod::get()->getSettingValue<bool>("enabled"); }
 int settingThreshold() { return static_cast<int>(Mod::get()->getSettingValue<int64_t>("threshold")); }
 int settingFrameRate() { return std::max<int>(1, static_cast<int>(Mod::get()->getSettingValue<int64_t>("frame-rate"))); }
-bool settingShowMeter() { return Mod::get()->getSettingValue<bool>("show-meter"); }
-float settingHoldTime() { return static_cast<float>(Mod::get()->getSettingValue<double>("hold-time")); }
+bool settingNoclip() { return Mod::get()->getSettingValue<bool>("noclip"); }
 bool settingDebug() { return Mod::get()->getSettingValue<bool>("debug"); }
 bool settingShowFarOff() { return Mod::get()->getSettingValue<bool>("show-very-far-off"); }
 float settingMinPercent() { return static_cast<float>(Mod::get()->getSettingValue<double>("min-percent")); }
-bool settingMilliseconds() { return Mod::get()->getSettingValue<bool>("milliseconds"); }
 float settingMinRun() { return static_cast<float>(Mod::get()->getSettingValue<double>("min-run")); }
-float settingPopupScale() { return static_cast<float>(Mod::get()->getSettingValue<double>("popup-scale")); }
 
 void resetHistory() {
+    for (auto& t : g.ticks)
+        if (static_cast<int>(g_spareTicks.size()) < kMaxTicks) g_spareTicks.push_back(Tick::reuse(std::move(t)));
     g = State{};
+    g.off = !settingEnabled();
 }
+
+// How long recording takes while you play, for the log.
+struct Cost {
+    static inline std::chrono::steady_clock::duration total{}, worst{}, tick{};
+    static inline int ticks = 0;
+    std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+    ~Cost() { tick += std::chrono::steady_clock::now() - from; }
+
+    static void nextTick() {
+        total += tick;
+        worst = std::max(worst, tick);
+        tick = {};
+        ++ticks;
+    }
+    static void report() {
+        auto us = [](auto d) { return std::chrono::duration<double, std::micro>(d).count(); };
+        if (ticks) log::info("recording: {:.1f} us per tick on average, {:.1f} us at worst, {} ticks", us(total) / ticks, us(worst), ticks);
+        total = worst = tick = {};
+        ticks = 0;
+    }
+};
 
 Tick* tickAt(int i) {
     if (i < g.baseTick || i >= g.tickCount) return nullptr;
@@ -680,6 +769,8 @@ auto recordOp(PlayerObject* p, Op op, F&& call) {
     auto& t = g.ticks.back();
     op.player = playerIndex(p);
 
+    {
+    Cost cost;
     // The level objects exactly as this tick's movement and collisions are about to see them.
     if (!t.captured) {
         t.floorY = layer->getMinPortalY();
@@ -698,6 +789,7 @@ auto recordOp(PlayerObject* p, Op op, F&& call) {
     noteOutside(layer);
     op.outside = static_cast<int>(t.outside.size());
     t.ops.push_back(op);
+    }
     size_t firstButton = t.buttons.size();
     int tickIndex = g.tickCount;
     auto before = Clock::read(layer);
@@ -783,7 +875,11 @@ std::vector<Event> realEvents(int from, int to) {
     for (int i = from; i <= to; ++i) {
         auto t = tickAt(i);
         if (!t) continue;
-        for (auto& b : t->buttons) out.push_back({i + b.frac, b.down, b.pre, b.player, b.split});
+        size_t n = g.noclipHit && i == g.deathTick ? std::min(g.hitButtons, t->buttons.size()) : t->buttons.size();
+        for (size_t k = 0; k < n; ++k) {
+            auto& b = t->buttons[k];
+            out.push_back({i + b.frac, b.down, b.pre, b.player, b.split});
+        }
     }
     sortEvents(out);
     return out;
@@ -1022,12 +1118,9 @@ std::optional<int> simulate(GJBaseGameLayer* layer, int start, int end, std::vec
 
     // Mark orbs, pads and portals used or unused as they were at the start tick (an object
     // that only came into range later uses its first record).
-    std::unordered_set<EnhancedGameObject*> seen;
-    for (int i = start; i <= g.deathTick; ++i) {
-        if (auto t = tickAt(i)) {
-            for (auto& a : t->acts)
-                if (seen.insert(a.obj).second) a.apply();
-        }
+    for (auto& runs : g_actPlan) {
+        auto it = std::find_if(runs.begin(), runs.end(), [&](ActRun const& r) { return r.last >= start; });
+        if (it != runs.end()) it->act.apply();
     }
 
     size_t ev = 0;
@@ -1113,6 +1206,9 @@ enum class Kind {
 struct Result {
     double ticks = 0.0;   // > 0 late, < 0 early
     Kind kind = Kind::Click;
+    double time = 0.0;    // when the input that would have saved you was needed
+    double window = 0.0;  // how many ticks wide the gap you had to hit was, 0 = not measured
+    bool windowOpen = false;  // it's at least that wide: the end wasn't found
 };
 
 struct Analysis {
@@ -1296,21 +1392,33 @@ struct NewNodeGuard {
 // click sounds...) would count those fake clicks. Switch those hooks off for the replay.
 struct ButtonHookPause {
     std::vector<Hook*> paused;
-    ButtonHookPause() {
+    // Looking through every hook's name is slow, so that's only done when there are new ones.
+    static std::vector<Hook*> const& buttonHooks() {
+        static std::vector<Hook*> found;
+        static size_t known = 0;
+        size_t count = 0;
+        for (auto mod : Loader::get()->getAllMods()) if (mod != Mod::get() && mod->isLoaded()) count += mod->getHooks().size();
+        if (count == known) return found;
+        known = count;
+        found.clear();
         for (auto mod : Loader::get()->getAllMods()) {
             if (mod == Mod::get() || !mod->isLoaded()) continue;
             for (auto hook : mod->getHooks()) {
-                if (!hook->isEnabled()) continue;
                 auto name = hook->getDisplayName();
                 if (name.find("PlayerObject::pushButton") != std::string::npos ||
                     name.find("PlayerObject::releaseButton") != std::string::npos ||
                     name.find("GJBaseGameLayer::handleButton") != std::string::npos ||
                     name.find("GJBaseGameLayer::pushButton") != std::string::npos ||
                     name.find("GJBaseGameLayer::releaseButton") != std::string::npos) {
-                    if (hook->disable().isOk()) paused.push_back(hook);
+                    found.push_back(hook);
                 }
             }
         }
+        return found;
+    }
+    ButtonHookPause() {
+        for (auto hook : buttonHooks())
+            if (hook->isEnabled() && hook->disable().isOk()) paused.push_back(hook);
     }
     ~ButtonHookPause() {
         for (auto hook : paused) (void)hook->enable();
@@ -1319,6 +1427,7 @@ struct ButtonHookPause {
 
 Analysis analyze(GJBaseGameLayer* layer) {
     Analysis out;
+    auto const enteredAt = std::chrono::steady_clock::now();
     int death = g.deathTick;
     if (death < 0 || !tickAt(death)) { out.failReason = "no history"; return out; }
 
@@ -1388,7 +1497,7 @@ Analysis analyze(GJBaseGameLayer* layer) {
     double anchor = press ? all[*press].time : death;
     int start = std::max(g.baseTick, static_cast<int>(std::floor(anchor)) - maxTicks - 1);
     start = std::min(start, death - 1);
-    if (start < g.baseTick || !tickAt(start)) { out.failReason = "not enough history"; return out; }
+    if (start < g.baseTick || !tickAt(start)) { out.failReason = "died right at the start"; return out; }
     int end = death + kSurviveTicks;
 
     // Save both players so we can put everything back afterwards.
@@ -1409,25 +1518,25 @@ Analysis analyze(GJBaseGameLayer* layer) {
     ButtonHookPause hookPause;
     TrailGuard trailGuard(layer);
     g_simulating = true;
-    auto startedAt = std::chrono::steady_clock::now();
+    auto const analysisAt = std::chrono::steady_clock::now();
+    auto startedAt = analysisAt;  // what the time limits count from
     int sims = 0;
 
     // Find level objects that moved/rotated/toggled during the replay window, and
     // plan where to put them on each tick. Everything else stays as it is.
-    std::map<GameObject*, ObjState> liveObjs;  // their state right now, to put back afterwards
+    std::unordered_map<GameObject*, ObjState> nowObjs;  // their state right now
     g_objPlan.clear();
     g_objStep.clear();
     g_objPlanHit.clear();
     for (int i = start; i <= death; ++i) {
         for (auto& s : tickAt(i)->objs) {
-            auto [it, inserted] = liveObjs.try_emplace(s.obj, ObjState::read(s.obj));
-            (void)inserted;
+            if (!nowObjs.contains(s.obj)) nowObjs.emplace(s.obj, ObjState::read(s.obj));
         }
     }
-    std::set<GameObject*> moving;
+    std::unordered_set<GameObject*> moving;
     for (int i = start; i <= death; ++i) {
         for (auto& s : tickAt(i)->objs)
-            if (!s.same(liveObjs[s.obj])) moving.insert(s.obj);
+            if (!s.same(nowObjs.at(s.obj))) moving.insert(s.obj);
         for (auto& s : tickAt(i)->objsHit) moving.insert(s.obj);
     }
     // Every replay leaves these objects somewhere else, so each tick places all of them, also on
@@ -1481,16 +1590,28 @@ Analysis analyze(GJBaseGameLayer* layer) {
             }
         }
     }
-    std::erase_if(liveObjs, [&](auto const& kv) { return !moving.contains(kv.first); });
+    std::map<GameObject*, ObjState> liveObjs;  // the moving ones, to put back afterwards
+    for (auto& [o, s] : nowObjs) if (moving.contains(o)) liveObjs.emplace(o, s);
     // Same for which orbs are used right now.
     auto liveArea = areaObjects(layer);
-    std::map<EnhancedGameObject*, Activation> liveActs;
+    std::vector<Activation> liveActs;
+    g_actPlan.clear();
+    std::unordered_map<EnhancedGameObject*, size_t> actIndex;
     for (int i = start; i <= death; ++i) {
-        for (auto& a : tickAt(i)->acts) liveActs.try_emplace(a.obj, Activation::read(a.obj));
+        for (auto& a : tickAt(i)->acts) {
+            auto [it, fresh] = actIndex.try_emplace(a.obj, g_actPlan.size());
+            if (fresh) {
+                liveActs.push_back(Activation::read(a.obj));
+                g_actPlan.emplace_back();
+            }
+            auto& runs = g_actPlan[it->second];
+            if (!runs.empty() && runs.back().act.same(a)) runs.back().last = i;
+            else runs.push_back({i, a});
+        }
     }
     auto restoreObjects = [&] {
         for (auto& [o, s] : liveObjs) s.apply();
-        for (auto& [o, a] : liveActs) a.apply();
+        for (auto& a : liveActs) a.apply();
         setAreaObjects(layer, liveArea);
     };
 
@@ -1582,10 +1703,15 @@ Analysis analyze(GJBaseGameLayer* layer) {
         return d < 8.0 && !quick ? d + 0.25 : std::floor(d) + 1.0;
     };
 
+    auto const searchAt = std::chrono::steady_clock::now();
     std::optional<Result> best;
     double firstSkipped = 1e9;  // the closest change that couldn't be checked
     std::string found;  // diagnostics: everything that would have saved you
-    auto consider = [&](double ticks, Kind kind) {
+    // How to keep moving the best fix, to see where it stops working: `at` is the fix, `dir` the way
+    // further from your real input, `limit` the furthest it can go. Nothing means it can't be checked.
+    struct Probe { double at = 0; int dir = 1; double limit = 0; std::function<std::optional<bool>(double)> works; };
+    Probe probe;
+    auto consider = [&](double ticks, Kind kind, double time, Probe how) {
         found += fmt::format(" kind {} {:.3f}", static_cast<int>(kind), ticks);
         if (best) {
             // On a wave, clicking earlier and letting go later do the same thing: a tie goes to
@@ -1601,7 +1727,8 @@ Analysis analyze(GJBaseGameLayer* layer) {
             }
             if (std::abs(ticks) >= std::abs(best->ticks) - slack) return;
         }
-        best = Result{ticks, kind};
+        best = Result{ticks, kind, time};
+        probe = std::move(how);
     };
     // How far we still need to search: no point looking past the best fix found so far.
     auto limit = [&]() { return best ? std::abs(best->ticks) : static_cast<double>(maxTicks); };
@@ -1633,7 +1760,14 @@ Analysis analyze(GJBaseGameLayer* layer) {
                 if (moved(delta)) {
                     double ok = refine(lastFail, delta, moved);
                     // Needed an earlier input (negative delta) means you were late.
-                    consider(-ok, kind);
+                    consider(-ok, kind, all[idx.front()].time + ok, {ok, sign, sign < 0 ? dMin : dMax,
+                        [&, idx, firstOrig](double dd) -> std::optional<bool> {
+                            auto from = trustedStart(firstOrig + std::min(0.0, dd));
+                            if (!from) return std::nullopt;
+                            auto evs = all;
+                            for (auto i : idx) { evs[i].time += dd; evs[i].pre = false; }
+                            return survivesFrom(*from, std::move(evs));
+                        }});
                     break;
                 }
                 lastFail = delta;
@@ -1656,7 +1790,11 @@ Analysis analyze(GJBaseGameLayer* layer) {
             auto test = [&](double tt) { return survivesFrom(s, make(tt)); };
             if (test(t)) {
                 double ok = refine(lastFail, t, test);
-                consider(now - ok, kind);
+                consider(now - ok, kind, ok, {ok, -1, lowerT, [&, make](double tt) -> std::optional<bool> {
+                    auto from = trustedStart(tt);
+                    if (!from) return std::nullopt;
+                    return survivesFrom(*from, make(tt));
+                }});
                 break;
             }
             lastFail = t;
@@ -1709,6 +1847,34 @@ Analysis analyze(GJBaseGameLayer* layer) {
         });
     }
 
+    auto const windowAt = std::chrono::steady_clock::now();
+    int const searchSims = sims;
+    // How big was the gap? Keep going past the closest fix until it kills you again. Only for close
+    // calls: that's the only popup that shows it.
+    if (best && settingShowWindow() && std::abs(best->ticks) * settingFrameRate() / kPhysicsTPS <= threshold) {
+        // The time limits start over, or a slow search would make the gap look smaller than it is.
+        startedAt = std::chrono::steady_clock::now();
+        double good = 0.0;
+        std::optional<double> bad;
+        while (good < kMaxWindow) {
+            double room = std::abs(probe.limit - probe.at);
+            double next = std::min({good + (good < 4.0 ? 0.25 : 1.0), kMaxWindow, room});
+            if (next - good < 1e-6) break;  // can't move further this way
+            if (std::chrono::steady_clock::now() - startedAt > std::chrono::milliseconds(kWindowBudgetMs)) break;
+            auto ok = probe.works(probe.at + probe.dir * next);
+            if (!ok) break;
+            if (!*ok) { bad = next; break; }
+            good = next;
+        }
+        if (bad) {
+            startedAt = std::chrono::steady_clock::now();
+            good = refine(*bad, good, [&](double w) { return probe.works(probe.at + probe.dir * w).value_or(false); });
+        }
+        best->window = good;
+        best->windowOpen = !bad;
+    }
+
+    auto const doneAt = std::chrono::steady_clock::now();
     out.result = best;
     out.unsure = firstSkipped < (best ? std::abs(best->ticks) - 1e-6 : static_cast<double>(maxTicks));
     if (!out.result) {
@@ -1722,7 +1888,7 @@ Analysis analyze(GJBaseGameLayer* layer) {
         }
     }
 
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startedAt).count();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - analysisAt).count();
     log::info("death tick {} | window {}..{} | press {} release {} | tick before death [{}] death tick [{}] | starts trusted {} untrusted {} off path {} | {} replays in {} ms",
         death, start, death,
         press ? fmt::format("{:.3f}", all[*press].time) : std::string("none"),
@@ -1750,6 +1916,7 @@ Analysis analyze(GJBaseGameLayer* layer) {
     g_objPlan.clear();
     g_objStep.clear();
     g_objPlanHit.clear();
+    g_actPlan.clear();
 
     // Put both players back exactly as they were.
     layerNow.apply(layer);
@@ -1765,145 +1932,102 @@ Analysis analyze(GJBaseGameLayer* layer) {
     cameraNow.apply(layer);  // last: everything above can touch the level's state
     trailGuard.restore();
     newNodes.clean();
+    auto took = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
+    log::info("  time: setup {:.1f} ms, search {:.1f} ms ({} replays), window {:.1f} ms ({}), putting back {:.1f} ms",
+        took(enteredAt, searchAt), took(searchAt, windowAt), searchSims, took(windowAt, doneAt), sims - searchSims,
+        took(doneAt, std::chrono::steady_clock::now()));
 
     return out;
 }
 
 // ---------- UI ----------
 
-void fadeChildren(CCNode* node, float fadeIn, float hold, float fadeOut) {
-    for (auto child : CCArrayExt<CCNode*>(node->getChildren())) {
-        if (auto rgba = typeinfo_cast<CCRGBAProtocol*>(child)) {
-            GLubyte target = rgba->getOpacity();
-            rgba->setOpacity(0);
-            child->runAction(CCSequence::create(
-                CCFadeTo::create(fadeIn, target),
-                CCDelayTime::create(hold),
-                CCFadeTo::create(fadeOut, 0),
-                nullptr
-            ));
-        }
-    }
-}
-
-void showPanel(PlayLayer* layer, std::string const& title, std::string const& subtitle,
-               ccColor3B accent, std::optional<int> meterPos) {
-    layer->removeChildByTag(kPopupTag);
-
-    int threshold = settingThreshold();
-
-    auto root = CCNode::create();
-    root->setTag(kPopupTag);
-    root->setID("frames-off-popup"_spr);
-
-    auto label = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
-    label->setScale(0.6f);
-    label->setColor(accent);
-
-    auto sub = CCLabelBMFont::create(subtitle.c_str(), "chatFont.fnt");
-    sub->setScale(0.55f);
-    sub->setColor({200, 200, 200});
-
-    bool meter = meterPos && settingShowMeter();
-    float cell = 8.f, gap = 3.f;
-    int cells = threshold * 2 + 1;
-    float meterW = cells * cell + (cells - 1) * gap;
-
-    float width = std::max({label->getScaledContentSize().width, sub->getScaledContentSize().width,
-                            meter ? meterW : 0.f}) + 28.f;
-    float height = meter ? 66.f : 50.f;
-
-    auto bg = CCScale9Sprite::create("square02_001.png", {0, 0, 80, 80});
-    bg->setContentSize({width, height});
-    bg->setColor({0, 0, 0});
-    bg->setOpacity(140);
-    root->addChild(bg);
-
-    float top = height / 2;
-    label->setPosition({0, top - 16.f});
-    root->addChild(label);
-    sub->setPosition({0, top - 31.f});
-    root->addChild(sub);
-
-    if (meter) {
-        // Middle box: where you clicked. Colored box: the closest click that would have worked.
-        int hit = std::clamp(*meterPos, -threshold, threshold) + threshold;
-        float startX = -meterW / 2 + cell / 2;
-        float y = top - 50.f;
-        for (int i = 0; i < cells; ++i) {
-            ccColor4B col = {255, 255, 255, 45};
-            if (i == threshold) col = {255, 255, 255, 170};
-            if (i == hit) col = {accent.r, accent.g, accent.b, 255};
-            float size = (i == hit) ? cell + 2.f : cell;
-            auto box = CCLayerColor::create(col, size, size);
-            box->ignoreAnchorPointForPosition(false);
-            box->setAnchorPoint({0.5f, 0.5f});
-            box->setPosition({startX + i * (cell + gap), y});
-            root->addChild(box);
-        }
-    }
-
-    auto win = CCDirector::get()->getWinSize();
-    root->setPosition({win.width / 2, win.height - 55.f});
-    root->setZOrder(1000);
-    layer->addChild(root);
-
-    float hold = settingHoldTime();
-    fadeChildren(root, 0.12f, hold, 0.3f);
-
-    float scale = settingPopupScale();
-    root->setScale(0.85f * scale);
-    root->runAction(CCSequence::create(
-        CCEaseBackOut::create(CCScaleTo::create(0.2f, scale)),
-        CCDelayTime::create(hold + 0.25f),
-        CCRemoveSelf::create(),
-        nullptr
-    ));
+void showPanel(PlayLayer* layer, std::string title, std::string subtitle, ccColor3B accent,
+               std::optional<int> meterPos, int meterEnd = 0, std::vector<std::string> extra = {}) {
+    panel::show(layer, {std::move(title), std::move(subtitle), accent, meterPos, meterEnd, std::move(extra)});
 }
 
 constexpr ccColor3B kFarOffColor = {255, 80, 90};  // red: a real miss, not the grey "can't measure"
 
-void showFarOff(PlayLayer* layer, bool release, bool unsure) {
+void showFarOff(PlayLayer* layer, bool unsure) {
     if (!settingShowFarOff()) { log::info("no popup: \"very far off\" is hidden in settings"); return; }
     showPanel(layer, unsure ? "probably far off" : "very far off",
-        unsure ? "couldn't check every click" : release ? "no release close by would have saved it" : "no click close by would have saved it",
+        unsure ? "couldn't check every click" : "",
         kFarOffColor, std::nullopt);
 }
 
-void showResult(PlayLayer* layer, Result const& r, bool unsure) {
-    double frames = std::abs(r.ticks) * settingFrameRate() / static_cast<double>(kPhysicsTPS);
+// What the stats have to say about the spot you just died to.
+std::vector<std::string> statLines(stats::Start const& start, stats::Spot const& spot) {
+    std::vector<std::string> out;
+    auto t = stats::trendOf(spot);
+    if (t.count >= stats::kMinDeaths) {
+        std::string line;
+        if (settingShowTrend()) {
+            bool late = t.late >= t.early;
+            line = fmt::format("{} of last {} {} here, average {} {}", late ? t.late : t.early, t.count, late ? "late" : "early",
+                store::amount(t.average), t.average > 0 ? "late" : "early");
+        }
+        if (settingShowSpread()) line += fmt::format("{}spread {}", line.empty() ? "" : ", ", store::amount(t.spread));
+        if (!line.empty()) out.push_back(line);
+    }
+    if (settingShowPassRate()) {
+        auto p = stats::passRate(start, spot, settingPassRateRuns());
+        if (p.reached >= stats::kMinDeaths) out.push_back(fmt::format("pass rate {:.0f}% ({} of {})", p.percent(), p.passed, p.reached));
+    }
+    return out;
+}
+
+// Does this run count for the stats?
+bool countsForStats() { return settingEnabled() && g.startKnown && !g.practice && g.survived.empty(); }
+
+stats::Start& currentStart() { return store::current().startAt(g.startX, g.startY, g.startPercent); }
+
+// Ends the run in the stats. `end` as in stats::Start::runs.
+void recordRun(int end) {
+    if (!countsForStats() || end == 0) return;
+    currentStart().runs.push_back(end);
+    store::changed();
+}
+
+bool isRelease(Result const& r) { return r.kind == Kind::Release || r.kind == Kind::MissedRelease; }
+bool isClose(Result const& r) { return std::abs(r.ticks) * settingFrameRate() / kPhysicsTPS <= settingThreshold(); }
+
+// Files a measured death under its spot and returns what to say about that spot.
+std::vector<std::string> recordMiss(Result const& r, bool unsure, float percent) {
+    // Only close calls that could really be measured, or the averages would mean nothing.
+    if (!countsForStats() || unsure || !isClose(r)) return {};
+    auto& start = currentStart();
+    auto& spot = stats::addMiss(start, isRelease(r), {r.time - g.moveTick, r.ticks, g.deathTick - g.moveTick}, percent);
+    if (r.window > 0) {
+        spot.window = r.window;
+        spot.windowOpen = r.windowOpen;
+    }
+    auto lines = statLines(start, spot);
+    store::changed();
+    return lines;
+}
+
+void showResult(PlayLayer* layer, Result const& r, bool unsure, std::vector<std::string> lines) {
+    double frames = std::abs(r.ticks) * settingFrameRate() / kPhysicsTPS;
     bool late = r.ticks > 0;
-    bool isRelease = r.kind == Kind::Release || r.kind == Kind::MissedRelease;
-    // GD runs 240 physics ticks a second, so this doesn't depend on the frames per second setting.
-    double ms = std::abs(r.ticks) * 1000.0 / kPhysicsTPS;
-    std::string size = settingMilliseconds() ? fmt::format("{:.1f} ms", ms) : fmt::format("{:.2f} frames", frames);
-    if (unsure) size = "~" + size;  // something closer might have worked too
-    std::string amount = size + (late ? " late" : " early");
-    std::string input = isRelease ? "release" : "click";
-    // You never made this input, so there is nothing to call early or late.
-    bool missed = r.kind == Kind::MissedPress || r.kind == Kind::MissedRelease;
-    std::string missedInput = isRelease ? "letting go" : "a click";
-    log::info("showing: {} {} {}", missed ? "missed" : "your", input, amount);
+    auto title = store::describe(r.ticks, isRelease(r), r.kind == Kind::MissedPress || r.kind == Kind::MissedRelease, unsure);
+    log::info("showing: {}", title);
 
     // Bigger miss than your frame window.
-    if (frames > settingThreshold()) {
+    if (!isClose(r)) {
         if (!settingShowFarOff()) { log::info("no popup: \"very far off\" is hidden in settings"); return; }
-        showPanel(layer, "very far off",
-            missed ? fmt::format("{} {} before you died would have saved it", missedInput, size)
-                   : fmt::format("closest {} that would have saved it: {}", input, amount), kFarOffColor, std::nullopt);
+        showPanel(layer, "very far off", title, kFarOffColor, std::nullopt);
         return;
     }
 
-    ccColor3B accent = late ? ccColor3B{255, 160, 70} : ccColor3B{110, 200, 255};
-    std::string title = amount;
-    std::string sub = fmt::format("closest {} that would have saved it", input);
-    if (missed) {
-        title = isRelease ? fmt::format("held {} too long", size) : fmt::format("missed click by {}", size);
-        sub = fmt::format("{} this long before you died would have saved it", missedInput);
-    }
     // The meter shows where the working click was compared to yours (the middle box).
     int boxes = std::max(1, static_cast<int>(std::lround(frames)));
-    showPanel(layer, title, sub, accent, late ? -boxes : boxes);
+    int end = 0;
+    if (r.window > 0) {
+        lines.insert(lines.begin(), fmt::format("window: {}{}", r.windowOpen ? "at least " : "", store::amount(r.window)));
+        end = std::max(boxes, static_cast<int>(std::lround(frames + r.window * settingFrameRate() / kPhysicsTPS)));
+    }
+    showPanel(layer, title, "", late ? ccColor3B{255, 160, 70} : ccColor3B{110, 200, 255}, late ? -boxes : boxes, late ? -end : end, lines);
 }
 
 } // namespace
@@ -1919,15 +2043,23 @@ class $modify(FCBaseLayer, GJBaseGameLayer) {
     }
 
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-        bool track = !g_simulating && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this && m_player1
+        bool track = !g_simulating && !g.off && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this && m_player1
             && !m_player1->m_isDead && !(m_gameState.m_isDualMode && m_player2 && m_player2->m_isDead) && !m_isPlatformer;
         if (track) {
-            g.ticks.emplace_back();
-            ++g.tickCount;
-            while (static_cast<int>(g.ticks.size()) > kMaxTicks) {
+            Cost::nextTick();
+            Cost cost;
+            if (static_cast<int>(g.ticks.size()) >= kMaxTicks) {
+                auto t = Tick::reuse(std::move(g.ticks.front()));
                 g.ticks.pop_front();
                 ++g.baseTick;
+                g.ticks.push_back(std::move(t));
+            } else if (!g_spareTicks.empty()) {
+                g.ticks.push_back(std::move(g_spareTicks.back()));
+                g_spareTicks.pop_back();
+            } else {
+                g.ticks.emplace_back();
             }
+            ++g.tickCount;
             g.recording = true;
             g.inCommands = true;
         }
@@ -1938,6 +2070,7 @@ class $modify(FCBaseLayer, GJBaseGameLayer) {
         // Snapshot after the command step: exactly the state the player physics starts from
         // this tick, with the level objects where this tick's triggers put them.
         if (track && !g.ticks.empty() && m_player1) {
+            Cost cost;
             auto& t = g.ticks.back();
             t.players[0] = PlayerSnap::take(m_player1);
             t.dual = m_gameState.m_isDualMode && m_player2;
@@ -1945,6 +2078,17 @@ class $modify(FCBaseLayer, GJBaseGameLayer) {
             t.layer.read(this);
             // Where the run started. The first few ticks, in case GD updates the percent a step late.
             if (g.tickCount <= 4) g.startPercent = PlayLayer::get()->getCurrentPercent();
+            if (static_cast<PlayLayer*>(static_cast<GJBaseGameLayer*>(this))->m_isPracticeMode) g.practice = true;
+            // Ticks can pass before you start moving, and not always as many.
+            int now = g.tickCount - 1;
+            auto before = tickAt(now - 1);
+            if (g.moveTick < 0 && before && before->players[0].x != t.players[0].x) g.moveTick = now;
+            if (!g.startKnown && g.moveTick >= 0 && now >= g.moveTick + 3) {
+                g.startX = t.players[0].x;
+                g.startY = t.players[0].y;
+                g.startKnown = true;
+                store::setHere(g.startX, g.startY);
+            }
             noteOutside(this);
             t.outsideBefore = static_cast<int>(t.outside.size());
         }
@@ -2003,10 +2147,11 @@ class $modify(FCBaseLayer, GJBaseGameLayer) {
         // Run the replay once, on the frame after you die (never inside GD's own physics step).
         if (g.pending && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this) {
             g.pending = false;
+            Cost::report();
             auto pl = static_cast<PlayLayer*>(static_cast<GJBaseGameLayer*>(this));
             auto dead = playerAt(this, g.deathPlayer);
             float percentAtDeath = pl->getCurrentPercent();
-            if (!dead || !dead->m_isDead) {
+            if (!dead || (!dead->m_isDead && !g.noclipHit)) {
                 log::info("no popup: the player was already alive again");
             } else if (!settingEnabled()) {
                 log::info("no popup: turned off in settings");
@@ -2019,16 +2164,18 @@ class $modify(FCBaseLayer, GJBaseGameLayer) {
                 if (a.result) {
                     log::info("result: {:.3f} ticks {} (kind {}){}", std::abs(a.result->ticks),
                         a.result->ticks > 0 ? "late" : "early", static_cast<int>(a.result->kind), a.unsure ? " unsure" : "");
-                    showResult(pl, *a.result, a.unsure);
+                    log::info("window: {}{:.3f} ticks", a.result->windowOpen ? "at least " : "", a.result->window);
+                    showResult(pl, *a.result, a.unsure, recordMiss(*a.result, a.unsure, percentAtDeath));
                 } else if (a.farOff) {
                     log::info("very far off ({})", a.failReason);
-                    showFarOff(pl, a.releaseCase, a.unsure);
+                    showFarOff(pl, a.unsure);
                 } else {
                     log::info("can't measure: {}", a.failReason);
                     if (settingDebug())
                         showPanel(pl, "can't measure", a.failReason, {170, 170, 170}, std::nullopt);
                 }
             }
+            g.noclipHit = false;
         }
         GJBaseGameLayer::update(dt);
     }
@@ -2127,12 +2274,41 @@ class $modify(FCPlayLayer, PlayLayer) {
         (void)self.setHookPriority("PlayLayer::resetLevel", Priority::First);
     }
 
+#if GEODE_COMP_GD_VERSION >= 22091
     bool init(GJGameLevel* level, bool dontCreateObjects) {
-        resetHistory();
+        openLevel(level);
         return PlayLayer::init(level, dontCreateObjects);
+    }
+#else
+    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+        openLevel(level);
+        return PlayLayer::init(level, useReplay, dontCreateObjects);
+    }
+#endif
+
+    static void openLevel(GJGameLevel* level) {
+        resetHistory();
+        g_known.clear();
+        store::open(level);
+    }
+
+    // Restarting or leaving without dying still says which spots you got past.
+    void endRun() {
+        if (g.recording && g.startKnown && !m_isPlatformer) recordRun(-(g.tickCount - 1 - g.moveTick));
+        g.recording = false;
+    }
+
+    void onQuit() {
+        endRun();
+        store::save();
+        PlayLayer::onQuit();
+        resetHistory();
+        g_spareTicks = {};
+        g_known.clear();
     }
 
     void resetLevel() {
+        endRun();
         resetHistory();
         PlayLayer::resetLevel();
     }
@@ -2142,7 +2318,9 @@ class $modify(FCPlayLayer, PlayLayer) {
         if (g_simulating) {
             if ((player == m_player1 || player == m_player2) && object != m_anticheatSpike) {
                 // You really went through this one (noclip), so the replay does too.
-                for (int t = g_simTick - 2; t <= g_simTick + 2; ++t)
+                // (Not the hit that's being measured: that one counts as a death.)
+                int last = g.noclipHit ? std::min(g_simTick + 2, g.deathTick - 1) : g_simTick + 2;
+                for (int t = g_simTick - 2; t <= last; ++t)
                     if (g.survived.contains({t, object})) return;
                 g_simDied = true;
                 g_simKiller = object;
@@ -2160,7 +2338,24 @@ class $modify(FCPlayLayer, PlayLayer) {
         if (who < 0 || wasDead) return;
         if (!player->m_isDead) {
             // Noclip, or another mod cancelled the death.
-            if (g.recording) g.survived.insert({g.tickCount - 1, object});
+            if (!g.recording) return;
+            int now = g.tickCount - 1;
+            g.survived.insert({now, object});
+            // Staying inside something is one hit, not one per tick.
+            bool fresh = now - g.lastHit > kNewHitTicks;
+            g.lastHit = now;
+            if (settingNoclip() && !m_isPlatformer) {
+                if (!fresh || g.pending) return;
+                g.deathTick = now;
+                g.deathPlayer = who;
+                g.killer = object;
+                g.hit = std::move(hit);
+                g.hitButtons = g.ticks.empty() ? 0 : g.ticks.back().buttons.size();
+                g.noclipHit = true;
+                g.pending = true;
+                log::info("noclip hit at tick {}", now);
+                return;
+            }
             if (!g.loggedSkip) log::info("no popup: something hit you but the player didn't die");
             g.loggedSkip = true;
             return;
@@ -2174,13 +2369,17 @@ class $modify(FCPlayLayer, PlayLayer) {
         g.deathPlayer = who;
         g.killer = object;
         g.hit = std::move(hit);
+        g.noclipHit = false;
         g.recording = false;
         g.pending = true;
+        recordRun(g.deathTick - g.moveTick);
     }
 
     void levelComplete() {
         if (g_simulating) return;  // the replay must never count as beating the level
+        if (g.recording && !m_isPlatformer) recordRun(stats::kFinished);
         g.recording = false;
         PlayLayer::levelComplete();
+        store::save();
     }
 };

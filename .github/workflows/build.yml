@@ -35,16 +35,48 @@ jobs:
           combine: true
           target: ${{ matrix.config.target }}
 
+  # The same code for Geometry Dash 2.2081. Its SDK is older, so it needs the older CLI too.
+  build-gd22081:
+    name: Windows (GD 2.2081)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the mod
+        id: build
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          sdk: 5.11.2
+          cli: v3.9.0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gd22081
+          path: ${{ steps.build.outputs.build-output }}
+
   package:
     name: Package builds
     runs-on: ubuntu-latest
-    needs: ['build']
+    needs: ['build', 'build-gd22081']
 
     steps:
       - uses: geode-sdk/build-geode-mod/combine@main
         id: build
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: gd22081
+          path: gd22081
+
+      - name: Name the files after their Geometry Dash version
+        run: |
+          mkdir dist
+          name=fabiangd.better-how-many-frames-off
+          cp "${{ steps.build.outputs.build-output }}/$name.geode" "dist/$name-gd2.2091.geode"
+          cp "$(find gd22081 -name "$name.geode")" "dist/$name-gd2.2081.geode"
+
       - uses: actions/upload-artifact@v4
         with:
           name: Build Output
-          path: ${{ steps.build.outputs.build-output }}
+          path: dist

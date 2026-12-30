@@ -1,17 +1,23 @@
 {
-    "geode": "6.0.0",
+    "geode": "6.2.0",
     "gd": {
         "win": "2.2091",
         "android": "2.2091",
         "mac": "2.2091"
     },
-    "id": "taiagoglazer.how-many-frames-off",
-    "name": "How Many Frames Off?",
-    "version": "v1.3.2",
-    "developer": "taiagoglazer",
-    "description": "When you die, shows how many frames early or late your click or release was.",
-    "tags": ["gameplay", "utility"],
+    "id": "fabiangd.better-how-many-frames-off",
+    "name": "Better How Many Frames Off?",
+    "version": "v1.6.0",
+    "description": "FabianGD's modified version of \"How Many Frames Off?\" by taiagoglazer. Adds click windows, trends, pass rates and stats for every spot you die at.",
+    "tags": [
+        "gameplay",
+        "utility"
+    ],
     "settings": {
+        "popup-title": {
+            "type": "title",
+            "name": "Popup"
+        },
         "enabled": {
             "type": "bool",
             "name": "Enabled",
@@ -31,6 +37,81 @@
                 "input": true
             }
         },
+        "show-meter": {
+            "type": "bool",
+            "name": "Show frame meter",
+            "description": "Show a row of boxes under the text, with the middle box as the perfect click.",
+            "default": true
+        },
+        "show-window": {
+            "type": "bool",
+            "name": "Show click window",
+            "description": "Show how big the gap was that you had to click or release in, like \"window: 1.35 frames\". Takes a bit longer to work out after a death.",
+            "default": true
+        },
+        "show-very-far-off": {
+            "type": "bool",
+            "name": "Show very far off",
+            "description": "Show the red 'very far off' popup when no click or release in your frame window would have saved you.",
+            "default": true
+        },
+        "debug": {
+            "type": "bool",
+            "name": "Show why it can't measure",
+            "description": "Show a grey popup when a death can't be measured (with the reason), or when the closest working click is outside your frame window. Useful for testing.",
+            "default": true
+        },
+        "stats-title": {
+            "type": "title",
+            "name": "Stats"
+        },
+        "show-trend": {
+            "type": "bool",
+            "name": "Show trend",
+            "description": "Show if you're usually late or early at this click, from your last 20 measured deaths to it. Shows up after 5.",
+            "default": true
+        },
+        "show-spread": {
+            "type": "bool",
+            "name": "Show spread",
+            "description": "Show how much your timing varies at this click. Small means you're off the same way every time, big means you're inconsistent.",
+            "default": true
+        },
+        "show-pass-rate": {
+            "type": "bool",
+            "name": "Show pass rate",
+            "description": "Show how often you get past this spot when you reach it. Counted separately for every start position. Practice mode doesn't count.",
+            "default": true
+        },
+        "pass-rate-runs": {
+            "type": "int",
+            "name": "Runs in pass rate",
+            "description": "How many of your latest runs that got to the spot count for the pass rate. 0 = every run ever.",
+            "default": 0,
+            "min": 0,
+            "max": 100000,
+            "control": {
+                "arrows": false,
+                "slider": false,
+                "input": true
+            }
+        },
+        "pause-button": {
+            "type": "bool",
+            "name": "Pause menu button",
+            "description": "Add a button to the pause menu with the spots you die at in this level and their stats, one tab per start position.",
+            "default": true
+        },
+        "delay-hint": {
+            "type": "bool",
+            "name": "Input delay hint",
+            "description": "Say so in the pause menu stats when you're off by about the same amount everywhere, which can mean input delay.",
+            "default": true
+        },
+        "units-title": {
+            "type": "title",
+            "name": "Units"
+        },
         "frame-rate": {
             "type": "int",
             "name": "Frames per second",
@@ -44,11 +125,55 @@
                 "input": true
             }
         },
-        "show-meter": {
+        "milliseconds": {
             "type": "bool",
-            "name": "Show frame meter",
-            "description": "Show a row of boxes under the text, with the middle box as the perfect click.",
-            "default": true
+            "name": "Show milliseconds",
+            "description": "Say how many milliseconds you were off instead of frames, like \"17.4 ms late\". The frame window setting still counts in frames.",
+            "default": false
+        },
+        "when-to-show-title": {
+            "type": "title",
+            "name": "When to show"
+        },
+        "min-percent": {
+            "type": "float",
+            "name": "Only show past %",
+            "description": "Only show the popup when you die at or past this percent of the level. 0 = always.",
+            "default": 0,
+            "min": 0,
+            "max": 100,
+            "control": {
+                "arrows": true,
+                "slider": true,
+                "input": true
+            }
+        },
+        "min-run": {
+            "type": "float",
+            "name": "Only show for runs of at least %",
+            "description": "How much of the level you have to get through in one run, from wherever you started. At 20, a run from 40 to 54 shows nothing, but 40 to 87 does. Works with start positions. 0 = always.",
+            "default": 0,
+            "min": 0,
+            "max": 100,
+            "control": {
+                "arrows": true,
+                "slider": true,
+                "input": true
+            }
+        },
+        "noclip-title": {
+            "type": "title",
+            "name": "Experimental"
+        },
+        "noclip": {
+            "type": "bool",
+            "name": "Noclip deaths (experimental)",
+            "description": "Also show the popup when something would have killed you but noclip saved you. The game can stutter for a moment at every hit. These never count for the stats.",
+            "default": false
+        },
+        "look-title": {
+            "type": "title",
+            "name": "Look"
         },
         "hold-time": {
             "type": "float",
@@ -65,41 +190,60 @@
                 "input": true
             }
         },
-        "min-percent": {"type":"float","name":"Only show past %","description":"Only show the popup when you die at or past this percent of the level. 0 = always.","default":0,"min":0,"max":100,"control":{"arrows":true,"slider":true,"input":true}},
-        "milliseconds": {"type":"bool","name":"Show milliseconds","description":"Say how many milliseconds you were off instead of frames, like \"17.4 ms late\". The frame window setting still counts in frames.","default":false},
-        "min-run": {"type":"float","name":"Only show for runs of at least %","description":"How much of the level you have to get through in one run, from wherever you started. At 20, a run from 40 to 54 shows nothing, but 40 to 87 does. Works with start positions. 0 = always.","default":0,"min":0,"max":100,"control":{"arrows":true,"slider":true,"input":true}},
-        "show-very-far-off": {
+        "editor-button": {
             "type": "bool",
-            "name": "Show very far off",
-            "description": "Show the red 'very far off' popup when no click or release in your frame window would have saved you.",
+            "name": "Edit popup button",
+            "description": "Add a button to the pause menu for dragging the popup around and resizing it.",
             "default": true
         },
-        "popup-scale": {
+        "popup-x": {
             "type": "float",
-            "name": "Popup size",
-            "description": "How big the popup is. 1.0 is the normal size.",
-            "default": 1.0,
-            "min": 0.5,
-            "max": 2.0,
+            "name": "Popup position: left to right %",
+            "description": "Where the popup is from left to right. 0 = left edge, 50 = middle, 100 = right edge. Press Apply to see a preview.",
+            "default": 50,
+            "min": 0,
+            "max": 100,
             "control": {
                 "arrows": true,
                 "big-arrows": false,
-                "arrow-step": 0.1,
+                "arrow-step": 1,
                 "slider": true,
                 "input": true
             }
         },
-        "auto-update": {
-            "type": "bool",
-            "name": "Update automatically",
-            "description": "Check GitHub for a newer version of this mod when you open the main menu, and install it. It loads the next time you start GD.",
-            "default": true
+        "popup-y": {
+            "type": "float",
+            "name": "Popup position: bottom to top %",
+            "description": "Where the popup is from bottom to top. 0 = bottom edge, 50 = middle, 100 = top edge. Press Apply to see a preview.",
+            "default": 93,
+            "min": 0,
+            "max": 100,
+            "control": {
+                "arrows": true,
+                "big-arrows": false,
+                "arrow-step": 1,
+                "slider": true,
+                "input": true
+            }
         },
-        "debug": {
-            "type": "bool",
-            "name": "Show why it can't measure",
-            "description": "Show a grey popup when a death can't be measured (with the reason), or when the closest working click is outside your frame window. Useful for testing.",
-            "default": true
+        "popup-scale": {
+            "type": "float",
+            "name": "Popup size",
+            "description": "How big the popup is. 1.0 is the normal size. Press Apply to see a preview.",
+            "default": 1.0,
+            "min": 0.25,
+            "max": 3.0,
+            "control": {
+                "arrows": true,
+                "big-arrows": false,
+                "arrow-step": 0.05,
+                "slider": true,
+                "input": true
+            }
         }
-    }
+    },
+    "developers": [
+        "taiagoglazer",
+        "FabianGD"
+    ]
 }

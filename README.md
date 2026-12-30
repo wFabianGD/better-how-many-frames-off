@@ -1,22 +1,28 @@
-# How Many Frames Off? (Geode mod for Geometry Dash 2.2091)
+# Better How Many Frames Off? (Geode mod for Geometry Dash 2.2091 and 2.2081)
 
-By taiagoglazer.
+A modified version by FabianGD of [How Many Frames Off?](https://github.com/Grief618/how-many-frames-off), built for practicing hard levels. **I am not the creator of the original mod: that is taiagoglazer, and all credit for it goes to them.** Please don't report problems with this version there.
 
-> [!IMPORTANT]
-> **Watch out for impersonators.** These are my only accounts. Anyone else saying they're me or that they made this mod is fake.
->
-> | | Username | Display name |
-> | --- | --- | --- |
-> | TikTok | mindcapglazer67 | taiagonaldo |
-> | Discord | gavi0026 | Taiga |
-> | YouTube | cheapDfilms | |
-> | Twitch | taiagoglazer | |
->
-> Only download the mod from [this GitHub page](https://github.com/Grief618/how-many-frames-off/releases/latest).
+When you die, it finds the closest frame where a click would have saved you and tells you how many frames early or late you were. On top of the original it shows:
 
-**Making a video about the mod?** Go for it! It's free, and all I want is credit: say it's by taiagoglazer and put a link to this page in the description.
+- **Click window:** how big the gap was that you had to hit, like `window: 1.35 frames`.
+- **Trend:** if you're usually late or early at this click, from your last 20 deaths to it.
+- **Spread:** if you're off the same way every time, or inconsistent.
+- **Pass rate:** how often you get past the spot when you reach it.
+- **Timing Stats** in the pause menu: the spots you die at, with a tab for each start position. Sort them by place, most early, most late or pass rate, and click one for its stats. Also gives a hint when you're off by the same amount everywhere, which can mean input delay.
+- **Edit popup** in the pause menu: drag the popup where you want it and resize it by its corners.
 
-When you die, this mod finds the closest frame where a click would have saved you and tells you how many frames early or late you were. It only shows close calls, within the frame window you pick (default 4).
+Each one has its own setting.
+
+## Which file do I need?
+
+Every release has two files with the same features. Your Geometry Dash version decides which one you need:
+
+| File ends in | Geometry Dash | Geode | Platforms |
+| --- | --- | --- | --- |
+| `-gd2.2091.geode` | 2.2091 | 6.2.0 or newer | Windows, Android, macOS |
+| `-gd2.2081.geode` | 2.2081 | 5.11.2 | Windows |
+
+Install only one of them, and delete the older file if you copy it into the `mods` folder by hand.
 
 ## How it works
 
@@ -27,24 +33,18 @@ When you die, this mod finds the closest frame where a click would have saved yo
 
 A result only shows if the replay with your real inputs dies on exactly the same tick you did.
 
-The replay runs after you're already dead, so it can't change your attempt.
+The replay runs after you're already dead, so it can't change your attempt. Only the experimental noclip setting replays while you're still playing.
 
-## Settings (Geode → How Many Frames Off? → settings)
+## How the stats work
 
-| Setting | Default | What it does |
-| --- | --- | --- |
-| Enabled | on | Turns the popup on or off |
-| Frame window | 4 | Only searches this many frames each way, and only shows misses this small (try 3, 4 or 5) |
-| Frames per second | 240 | 240 counts GD physics ticks. Set it to your FPS to count rendered frames |
-| Show frame meter | on | Row of boxes. The middle box is your click, the colored box is the click that would have worked |
-| Popup time | 1.5 s | How long the popup stays up |
-| Only show past % | 0 | No popup when you die before this percent |
-| Show milliseconds | off | Says "17.4 ms late" instead of frames |
-| Only show for runs of at least % | 0 | Counts from where you started: at 20, 40 to 54 shows nothing, 40 to 87 does |
-| Show very far off | on | Turn off to hide the red "very far off" popup |
-| Popup size | 1.0 | 0.5 to 2.0 |
-| Update automatically | on | Checks this GitHub page for a newer version when you open the main menu (at most every 30 minutes) and installs it. It loads the next time you start GD |
-| Show why it can't measure | on | Shows a grey popup with the reason when a death can't be measured |
+- Every start position has its own stats. Practice mode, platformer levels and runs where noclip saved you don't count.
+- **Noclip deaths** (experimental, off by default): also shows the popup when noclip saves you. The game can stutter for a moment at every hit.
+- Two deaths are the same spot if the click that would have saved you was needed within 10 ticks (42 ms) of the same moment. Clicks and releases are kept apart.
+- The trend only uses close calls inside your frame window. "Very far off", "can't measure" and `~` results are left out. It shows up after 5 deaths.
+- The pass rate counts every run. The spot is the stretch where missing the click has killed you, so dying there counts as a fail whatever killed you.
+- Deaths hidden by "Only show past %" or "Only show for runs of at least %" count for the pass rate, but aren't measured, so not for the trend.
+- `window: at least ...` means the end of the gap wasn't found: it's bigger than 100 ms, measuring took too long, or the click can't be moved any further.
+- Stats are saved per level ID, so they survive a level update. If the update moved things, reset them in the pause menu. Your own levels go by name.
 
 ## Limits
 
@@ -56,18 +56,44 @@ The replay runs after you're already dead, so it can't change your attempt.
 
 ## Build
 
-You need the Geode SDK (`GEODE_SDK` set), CMake and Visual Studio. Keep the build folder on a short path, because MSVC fails on very long paths:
+Both versions come from the same code. The Geode SDK you build with decides which one you get:
 
-```powershell
-cmake -S . -B C:\fcb -A x64
+| Geometry Dash | Geode SDK | Geode CLI | Compiler on Windows |
+| --- | --- | --- | --- |
+| 2.2091 | 6.2.0 | 4.0.1 or newer | Clang (Visual Studio 2022's own compiler fails on the SDK) |
+| 2.2081 | 5.11.2 | 3.9.0 | Visual Studio 2022 |
+
+You also need CMake, and Ninja for 2.2091. Set `GEODE_SDK` to the SDK you want, use a separate build folder for each, and keep its path short.
+
+For 2.2091, in the "x64 Native Tools Command Prompt" with Clang in your `PATH`:
+
+```bat
+cmake -S . -B D:\hfb91 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_SCAN_FOR_MODULES=OFF "-DGEODE_CODEGEN_CMAKE_ARGS=-DCMAKE_C_COMPILER=clang;-DCMAKE_CXX_COMPILER=clang++;-G Ninja" -DGEODE_TARGET_PLATFORM=Win64 -DGEODE_DONT_INSTALL_MODS=ON
+cmake --build D:\hfb91 --parallel
 ```
 
-```powershell
-cmake --build C:\fcb --config RelWithDebInfo
+For 2.2081:
+
+```bat
+cmake -S . -B D:\hfb81 -A x64 -DGEODE_DONT_INSTALL_MODS=ON
+cmake --build D:\hfb81 --config RelWithDebInfo --parallel
 ```
 
-The `.geode` file goes into your Geode mods folder. Or push this folder to GitHub, and the workflow in `.github/workflows/build.yml` builds it for Windows, macOS and Android.
+- `src/gd_versions.hpp` has the differences between the two Geometry Dash versions. Write new code with the 2.2091 names. If a field has another name in 2.2081, add it there.
+- `mod.json` is written for 2.2091. CMake makes the 2.2081 copy of it.
+- `tests/stats_test.cpp` tests the stats without the game.
+- GitHub Actions builds both versions on every push. Pushing a version tag, like `v1.6.0`, puts both files in a release.
+
+## Contact
+
+Found a bug in this version, or have an idea? Message me on Discord: **wfabiangd**
+
+## Credits
+
+- **[taiagoglazer](https://github.com/Grief618)** made the original mod, [How Many Frames Off?](https://github.com/Grief618/how-many-frames-off): the idea, and the recording and replay that measure your death.
+- **[FabianGD](https://github.com/wFabianGD)** made this modified version. The changes were written with the help of an AI (Claude).
+- **[theyareonit](https://github.com/theyareonit)** made [Click Between Frames](https://github.com/theyareonit/Click-Between-Frames), which the click splitting is adapted from.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The click splitting is adapted from Click Between Frames, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT, like the original. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

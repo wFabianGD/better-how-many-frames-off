@@ -1,3 +1,48 @@
+# v1.6.0
+
+- Now also for Geometry Dash 2.2091, on Windows, Android and macOS. The 2.2081 version for Windows continues next to it, with the same features.
+
+# v1.5.0
+
+- The sorting buttons in Timing Stats have icons now, with the current order written under them.
+- New button with a skull: choose if spots with fewer than 5 deaths are grey and go last, or are sorted like the rest. It remembers your choice, and also works when sorting by percentage.
+- New experimental setting: show the popup for deaths that noclip saved you from. Off by default, and never counted in the stats.
+
+# v1.4.1
+
+- The description now says what this version changes and who made the original.
+- New mod ID: fabiangd.better-how-many-frames-off.
+
+# v1.4.0
+
+- The spots in Timing Stats are now a scrolling list, and can be sorted by percentage, most early, most late and pass rate. Spots with fewer than 5 deaths are grey and go last, except by percentage.
+- Less work while you play and after a death, with the same results.
+- Fixed the same start position sometimes showing up as two tabs.
+
+# v1.3.0
+
+- New Timing Stats menu: a tab for every start position with the spots you die at. Click a spot to see its stats.
+- The popup no longer says "closest click that would have saved it".
+- When the mod is turned off, it doesn't record anything while you play anymore. Takes effect on the next attempt.
+
+# v1.2.0
+
+- New button in the pause menu: drag the popup where you want it and resize it by its corners. It snaps to the middle of the screen.
+
+# v1.1.0
+
+- New settings: move the popup anywhere on the screen. Applying a new position or size shows a preview.
+- The popup size now goes from 0.25 to 3.
+
+# v1.0.0 (Better How Many Frames Off?)
+
+- Based on How Many Frames Off? v1.3.2, changed to run on GD 2.2081.
+- New: click window, trend, spread and pass rate in the popup.
+- New: Timing Stats in the pause menu, with an input delay hint and a reset button.
+- Removed the automatic updates, which would have replaced this version with the original.
+
+The changes below are from the original mod.
+
 # v1.3.2
 
 - Fixed the game crashing when you die as a ship with a custom ship fire.
