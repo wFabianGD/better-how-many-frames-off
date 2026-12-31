@@ -42,6 +42,26 @@ struct Spot {
     }
 };
 
+// An input you make on most runs, whether it works out or not (see score.hpp).
+struct Click {
+    bool release = false;
+    int player = 0;
+    double tick = 0;             // when you usually make it
+    double off = 0;              // how far from that you usually are, in ticks
+    int hits = 0, reached = 0;   // how many runs had it, out of the ones that got there
+    double normal = 0;           // `off` when the session began, 0 = not known well enough
+};
+
+// A place you've died at, and how likely it was to die there when the session began.
+struct Zone { int from = 0, to = 0; double fail = 0; int deaths = 0; };
+struct Normal {
+    bool known = false;
+    bool fresh = false;          // from the first runs of this session, for want of older ones
+    int runs = 0;                // how many runs it's from
+    std::vector<Zone> zones;
+    double other = 0;            // deaths per tick anywhere else
+};
+
 struct Start {
     float x = 0, y = 0;
     float percent = 0;
@@ -49,6 +69,8 @@ struct Start {
     // restarted on without dying.
     std::vector<int> runs;
     std::vector<Spot> spots;
+    std::vector<Click> clicks;
+    Normal normal;
 };
 
 // The first attempt after switching start positions can begin at another height, so the same x is
@@ -64,7 +86,7 @@ struct Level {
     Start& startAt(float x, float y, float percent) {
         for (auto& s : starts)
             if (sameStart(s, x, y)) return s;
-        starts.push_back({x, y, percent, {}, {}});
+        starts.push_back({x, y, percent, {}, {}, {}, {}});
         return starts.back();
     }
 };
@@ -120,6 +142,12 @@ inline void mergeStarts(Level& level) {
         if (s.runs.size() > into->runs.size()) std::swap(*into, s);
         // The smaller one goes first, as if it was older: which one really was isn't known.
         into->runs.insert(into->runs.begin(), s.runs.begin(), s.runs.end());
+        for (auto& c : s.clicks) {
+            bool known = std::any_of(into->clicks.begin(), into->clicks.end(), [&](Click const& o) {
+                return o.release == c.release && o.player == c.player && std::abs(o.tick - c.tick) <= kSameSpot;
+            });
+            if (!known) into->clicks.push_back(c);
+        }
         for (auto& spot : s.spots) {
             auto same = std::find_if(into->spots.begin(), into->spots.end(), [&](Spot const& o) {
                 return o.release == spot.release && std::abs(o.tick() - spot.tick()) <= kSameSpot;

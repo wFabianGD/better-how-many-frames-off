@@ -1,6 +1,7 @@
-// The buttons in the pause menu: timing stats, and moving the popup.
+// The buttons in the pause menu: timing stats, the session graph, and moving the popup.
 
 #include "panel.hpp"
+#include "session_menu.hpp"
 #include "stats_menu.hpp"
 #include "store.hpp"
 
@@ -11,6 +12,7 @@ using namespace geode::prelude;
 class $modify(HFPauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
+        store::skipFrame();
         auto play = PlayLayer::get();
         if (!play || play->m_isPlatformer) return;
 
@@ -24,6 +26,14 @@ class $modify(HFPauseLayer, PauseLayer) {
             auto sprite = hint ? circle("exMark_001.png", CircleBaseColor::Pink) : circle("GJ_timeIcon_001.png", CircleBaseColor::Green);
             auto button = CCMenuItemExt::createSpriteExtra(sprite, [](auto) { openStatsMenu(); });
             button->setID("timing-stats-button"_spr);
+            buttons.push_back(button);
+        }
+        if (Mod::get()->getSettingValue<bool>("session-button")) {
+            bool tired = store::tired().has_value();
+            auto sprite = circle("GJ_sTrendingIcon_001.png", tired ? CircleBaseColor::Gray : CircleBaseColor::Green);
+            if (tired) sprite->setColor({255, 150, 50});  // there is no orange one
+            auto button = CCMenuItemExt::createSpriteExtra(sprite, [](auto) { openSessionMenu(); });
+            button->setID("performance-button"_spr);
             buttons.push_back(button);
         }
         if (Mod::get()->getSettingValue<bool>("editor-button")) {

@@ -555,6 +555,7 @@ struct State {
     float startPercent = 0.f; // where this run started (start position or checkpoint)
     bool loggedSkip = false;
     int moveTick = -1;        // the tick you started moving on: stats count from here
+    std::vector<score::Input> inputs;  // every click of the run, for the consistency
     float startX = 0.f, startY = 0.f;  // where you were shortly after that
     bool startKnown = false;
     bool off = false;         // the mod is turned off: record nothing
@@ -815,6 +816,7 @@ auto recordOp(PlayerObject* p, Op op, F&& call) {
                     if (std::abs(span) > 1e-6) f = std::max(f, done / span);
                 }
                 bs[i].frac = std::clamp(f, 0.0, 0.9999);
+                g.inputs[g.inputs.size() - (bs.size() - i)].tick = tickIndex - 1 + bs[i].frac;
             }
         }
     } guard{layer, firstButton, tickIndex, before};
@@ -837,6 +839,7 @@ bool recordButton(PlayerObject* p, bool down, F&& call) {
         b.frac = 1.0;
     }
     t.buttons.push_back(b);
+    g.inputs.push_back({g.tickCount - 1 + b.frac, !down, b.player});
     if (g.depth > 0) return call();
     // What the click itself changes isn't an outside change.
     noteOutside(layer);
@@ -1985,8 +1988,10 @@ stats::Start& currentStart() { return store::current().startAt(g.startX, g.start
 // Ends the run in the stats. `end` as in stats::Start::runs.
 void recordRun(int end) {
     if (!countsForStats() || end == 0) return;
-    currentStart().runs.push_back(end);
-    store::changed();
+    auto from = std::chrono::steady_clock::now();
+    for (auto& i : g.inputs) i.tick -= g.moveTick;
+    store::addRun(currentStart(), end, end == stats::kFinished ? g.tickCount - 1 - g.moveTick : std::abs(end), g.inputs);
+    log::debug("run scored in {:.2f} ms", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
 }
 
 bool isRelease(Result const& r) { return r.kind == Kind::Release || r.kind == Kind::MissedRelease; }
@@ -2003,6 +2008,7 @@ std::vector<std::string> recordMiss(Result const& r, bool unsure, float percent)
         spot.windowOpen = r.windowOpen;
     }
     auto lines = statLines(start, spot);
+    store::nearMiss(r.ticks);
     store::changed();
     return lines;
 }
@@ -2144,6 +2150,8 @@ class $modify(FCBaseLayer, GJBaseGameLayer) {
     }
 
     void update(float dt) {
+        bool playing = !g.off && !m_isPlatformer && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this;
+        if (playing) store::frame();
         // Run the replay once, on the frame after you die (never inside GD's own physics step).
         if (g.pending && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this) {
             g.pending = false;
@@ -2176,6 +2184,7 @@ class $modify(FCBaseLayer, GJBaseGameLayer) {
                 }
             }
             g.noclipHit = false;
+            store::skipFrame();  // that wasn't the game being slow
         }
         GJBaseGameLayer::update(dt);
     }
@@ -2300,7 +2309,7 @@ class $modify(FCPlayLayer, PlayLayer) {
 
     void onQuit() {
         endRun();
-        store::save();
+        store::leave();
         PlayLayer::onQuit();
         resetHistory();
         g_spareTicks = {};
@@ -2311,6 +2320,7 @@ class $modify(FCPlayLayer, PlayLayer) {
         endRun();
         resetHistory();
         PlayLayer::resetLevel();
+        store::skipFrame();
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {

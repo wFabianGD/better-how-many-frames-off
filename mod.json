@@ -7,8 +7,8 @@
     },
     "id": "fabiangd.better-how-many-frames-off",
     "name": "Better How Many Frames Off?",
-    "version": "v1.6.0",
-    "description": "FabianGD's modified version of \"How Many Frames Off?\" by taiagoglazer. Adds click windows, trends, pass rates and stats for every spot you die at.",
+    "version": "v1.7.0",
+    "description": "FabianGD's modified version of \"How Many Frames Off?\" by taiagoglazer. Adds click windows, trends, pass rates, stats for every spot you die at and a graph of how well you're playing.",
     "tags": [
         "gameplay",
         "utility"
@@ -107,6 +107,29 @@
             "name": "Input delay hint",
             "description": "Say so in the pause menu stats when you're off by about the same amount everywhere, which can mean input delay.",
             "default": true
+        },
+        "session-title": {
+            "type": "title",
+            "name": "Session"
+        },
+        "session-button": {
+            "type": "bool",
+            "name": "Performance button",
+            "description": "Add a button to the pause menu with a graph of how well you're playing this session, your older sessions, and your all-time accuracy on this level.",
+            "default": true
+        },
+        "break-hint": {
+            "type": "bool",
+            "name": "Break hint",
+            "description": "Turn the performance button orange when you've been playing clearly worse than earlier in the session. Never shows anything while you play.",
+            "default": true
+        },
+        "break-sensitivity": {
+            "type": "string",
+            "name": "Break hint sensitivity",
+            "description": "Low only notices big drops. High notices smaller ones sooner, but is also wrong more often.",
+            "default": "Medium",
+            "one-of": ["Low", "Medium", "High"]
         },
         "units-title": {
             "type": "title",

@@ -1,11 +1,9 @@
 #include "stats_menu.hpp"
 #include "store.hpp"
-
-#include <Geode/ui/Popup.hpp>
-#include <Geode/ui/ScrollLayer.hpp>
-#include <Geode/ui/Scrollbar.hpp>
+#include "ui.hpp"
 
 using namespace geode::prelude;
+using namespace ui;
 
 namespace {
 
@@ -16,7 +14,7 @@ constexpr int kTabs = 6;
 constexpr float kRowH = 20.f;
 constexpr float kIconW = 31.f, kIconH = 21.f;  // the buttons under the list
 
-constexpr ccColor3B kLate = {255, 160, 70}, kEarly = {110, 200, 255}, kGrey = {170, 170, 170};
+constexpr ccColor3B kLate = {255, 160, 70}, kEarly = {110, 200, 255};
 
 ccColor3B colorOf(stats::Trend const& t) { return t.average > 0 ? kLate : kEarly; }
 
@@ -27,57 +25,12 @@ int passRateRuns() { return static_cast<int>(Mod::get()->getSettingValue<int64_t
 // Grey out spots with few deaths and put them last? Remembered for every level.
 bool fewLast() { return Mod::get()->getSavedValue<bool>("few-deaths-last", true); }
 
-CCLabelBMFont* text(std::string const& s, char const* font, float scale, CCPoint at, float anchorX, float maxW, ccColor3B color = {255, 255, 255}) {
-    auto l = CCLabelBMFont::create(s.c_str(), font);
-    l->setAnchorPoint({anchorX, 0.5f});
-    l->setPosition(at);
-    l->setColor(color);
-    l->limitLabelWidth(maxW, scale, 0.1f);
-    return l;
-}
-
-// A scrolling list that knows which row was clicked. (Buttons in it could still be clicked while
-// they're scrolled out of sight.)
-class SpotList : public ScrollLayer {
-    std::function<void(int)> m_clicked;
-    CCPoint m_from;
-    float m_scrollFrom = 0;
-
-    SpotList(CCRect const& rect, std::function<void(int)> clicked) : ScrollLayer(rect, true, true), m_clicked(std::move(clicked)) {}
-
-    bool inside(CCTouch* touch) {
-        auto at = this->convertTouchToNodeSpace(touch);
-        return at.x >= 0 && at.y >= 0 && at.x <= this->getContentWidth() && at.y <= this->getContentHeight();
-    }
-    bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
-        if (!inside(touch)) return false;
-        m_from = touch->getLocation();
-        m_scrollFrom = m_contentLayer->getPositionY();
-        return ScrollLayer::ccTouchBegan(touch, event);
-    }
-    void ccTouchEnded(CCTouch* touch, CCEvent* event) override {
-        ScrollLayer::ccTouchEnded(touch, event);
-        // Dragging the list isn't clicking.
-        if (!inside(touch) || ccpDistance(m_from, touch->getLocation()) > 5.f
-            || std::abs(m_contentLayer->getPositionY() - m_scrollFrom) > 5.f) return;
-        auto at = m_contentLayer->convertTouchToNodeSpace(touch);
-        m_clicked(static_cast<int>((m_contentLayer->getContentHeight() - at.y) / kRowH));
-    }
-
-public:
-    static SpotList* create(CCRect const& rect, std::function<void(int)> clicked) {
-        auto l = new SpotList(rect, std::move(clicked));
-        l->autorelease();
-        return l;
-    }
-};
-
 class StatsMenu : public Popup {
     std::vector<size_t> m_starts;  // the ones with spots, by percent
     size_t m_tab = 0;
     int m_tabPage = 0;
     stats::SortBy m_sort = stats::SortBy::Percentage;
-    SpotList* m_list = nullptr;
+    RowList* m_list = nullptr;
     std::optional<float> m_scroll;  // where the list was scrolled to, nothing = the top
     std::vector<stats::Spot const*> m_spots;  // of the open tab, sorted
     int m_spot = 0;                // the one whose stats are shown
@@ -156,7 +109,7 @@ class StatsMenu : public Popup {
 
     void addList(stats::Start const& s) {
         float view = kTop - kBottom, height = std::max(view, kRowH * m_spots.size());
-        m_list = SpotList::create({0, 0, kListW, view}, [this](int row) {
+        m_list = RowList::create({0, 0, kListW, view}, kRowH, [this](int row) {
             if (row < 0 || row >= static_cast<int>(m_spots.size()) || row == m_spot) return;
             change([this, row] {
                 if (m_list) m_scroll = m_list->m_contentLayer->getPositionY();
@@ -314,7 +267,7 @@ class StatsMenu : public Popup {
     }
 
     void askReset() {
-        createQuickPopup("Reset Stats", "Delete <cr>all</c> timing stats for this level, from every start position? This can't be undone.",
+        createQuickPopup("Reset Stats", "Delete <cr>all</c> timing stats and the all-time accuracy of this level, from every start position? The sessions stay. This can't be undone.",
             "Cancel", "Delete", [self = Ref(this)](auto, bool sure) {
                 if (!sure) return;
                 store::reset();

@@ -1,3 +1,11 @@
+# v1.7.0
+
+- New Performance menu in the pause menu, with a graph of how well you're playing this session: performance, accuracy and consistency, compared with how you usually play the same parts. Breaks are marked, and older sessions stay.
+- All-time accuracy from 0 to 100 for the level and every start position. It uses the runs you already have.
+- Consistency: how much the timing of the same click changes from run to run, also for clicks that worked. Starts learning with this version.
+- Break hint: the button turns orange when you're playing clearly worse than earlier in the session. Can be turned off or made more or less sensitive.
+- Influences: how you play depending on the time played, breaks, the time of day, FPS and stutters.
+
 # v1.6.0
 
 - Now also for Geometry Dash 2.2091, on Windows, Android and macOS. The 2.2081 version for Windows continues next to it, with the same features.

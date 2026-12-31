@@ -9,6 +9,7 @@ When you die, it finds the closest frame where a click would have saved you and 
 - **Spread:** if you're off the same way every time, or inconsistent.
 - **Pass rate:** how often you get past the spot when you reach it.
 - **Timing Stats** in the pause menu: the spots you die at, with a tab for each start position. Sort them by place, most early, most late or pass rate, and click one for its stats. Also gives a hint when you're off by the same amount everywhere, which can mean input delay.
+- **Performance** in the pause menu: a graph of how well you're playing this session, your older sessions, the all-time accuracy of the level, and what goes along with playing better or worse. The button turns orange when a break could help.
 - **Edit popup** in the pause menu: drag the popup where you want it and resize it by its corners.
 
 Each one has its own setting.
@@ -46,6 +47,25 @@ The replay runs after you're already dead, so it can't change your attempt. Only
 - `window: at least ...` means the end of the gap wasn't found: it's bigger than 100 ms, measuring took too long, or the click can't be moved any further.
 - Stats are saved per level ID, so they survive a level update. If the update moved things, reset them in the pause menu. Your own levels go by name.
 
+## How the scores work
+
+**All-time accuracy** goes from 0 to 100. Every time you get to a place you've died at counts as one attempt. Getting past it is a full point, and a miss is `0.5 * (1 - ticks off / 4)` points, so nothing from 4 ticks on. Deaths that weren't measured count like the average measured miss at that place. It doesn't depend on your frame window setting.
+
+The numbers of a **session** compare you with yourself instead. 100 is how you usually play the same parts, higher is better:
+
+- **Accuracy:** how many times you'd normally have died on the way you got, divided by how many times you did.
+- **Consistency:** how far you normally are from your usual moment for a click, divided by how far you are now. Every click counts, not only the ones you die at. It says "learning" until there are 100 clicks that you've made at least 10 times before.
+- **Performance:** both together, `sqrt(accuracy * consistency)`. Just the accuracy while the consistency is still learning.
+
+Some details:
+
+- What's normal is worked out when a session starts, from your older runs, and newer ones count more. Without at least 20 older runs from a start position, it's compared with your first runs there in this session.
+- Every point on the graph is the last 5 minutes together, or up to 10 if there were few runs. There is a gap where that's not enough to say anything.
+- A session is one level. It goes on if you come back within 10 minutes. 2 minutes or more without playing is a break.
+- The break hint compares the last 8 minutes with your best 10 since the last break. In simulated 2-hour sessions where nothing really got worse, it was still wrong in up to 1% (Low), 5% (Medium) and 20% (High) of them.
+- Practicing something new or playing differently on purpose also lowers the score. It can't tell that from being tired.
+- Sessions are saved as one line per minute, not per run.
+
 ## Limits
 
 - The player and nearby objects are rewound, but level triggers aren't run again. If the replay can't match your real death, it says "can't measure" instead of guessing.
@@ -81,7 +101,7 @@ cmake --build D:\hfb81 --config RelWithDebInfo --parallel
 
 - `src/gd_versions.hpp` has the differences between the two Geometry Dash versions. Write new code with the 2.2091 names. If a field has another name in 2.2081, add it there.
 - `mod.json` is written for 2.2091. CMake makes the 2.2081 copy of it.
-- `tests/stats_test.cpp` tests the stats without the game.
+- `tests/stats_test.cpp` and `tests/score_test.cpp` test the stats and the scores without the game.
 - GitHub Actions builds both versions on every push. Pushing a version tag, like `v1.6.0`, puts both files in a release.
 
 ## Contact

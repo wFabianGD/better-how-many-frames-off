@@ -22,6 +22,8 @@ When you die, it tells you how many frames early or late your click or release w
 **New in the pause menu**
 
 - **Timing Stats**: the spots you die at, with a tab for every start position. Sort them by percentage, most early, most late or pass rate.
+- **Performance**: a graph of how well you're playing this session, with accuracy, consistency and your older sessions. The button turns orange when a break could help.
+- **All-time accuracy**: a score from 0 to 100 for the level and every start position.
 - **Input delay hint**: tells you when you're off by the same amount everywhere.
 - **Popup editor**: drag the popup anywhere and resize it.
 
