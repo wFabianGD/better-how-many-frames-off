@@ -15,7 +15,8 @@ jobs:
         - name: Windows
           os: windows-latest
         - name: macOS
-          os: macos-latest
+          # Builds for Intel and Apple chips either way, and the Apple chip machines are often all in use.
+          os: macos-26-intel
         - name: Android32
           os: ubuntu-latest
           target: Android32
