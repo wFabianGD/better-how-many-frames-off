@@ -121,7 +121,7 @@ void download(Release release) {
             return log::warn("update: kept the current version, {}", res.unwrapErr());
         g_installed = release.version;
         log::info("update: {} is installed and loads on the next start", release.version);
-        Notification::create(fmt::format("Better How Many Frames Off? {} is ready. Restart GD to use it.", release.version),
+        Notification::create(fmt::format("Framed {} is ready. Restart GD to use it.", release.version),
             NotificationIcon::Success, 4.f)->show();
     });
 }

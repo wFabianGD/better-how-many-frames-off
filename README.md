@@ -1,4 +1,6 @@
-# Better How Many Frames Off? (Geode mod for Geometry Dash 2.2091 and 2.2081)
+# Framed (Geode mod for Geometry Dash 2.2091 and 2.2081)
+
+*Called "Better How Many Frames Off?" before v1.12.0. The mod ID and this address are still the old ones, so your stats and the updates keep working.*
 
 A modified version by FabianGD of [How Many Frames Off?](https://github.com/Grief618/how-many-frames-off), built for practicing hard levels. **I am not the creator of the original mod: that is taiagoglazer, and all credit for it goes to them.** Please don't report problems with this version there.
 

@@ -1,7 +1,10 @@
+# v1.12.0
+
+- The mod is called **Framed** now, and has a new logo. It was "Better How Many Frames Off?" before. Your stats and settings stay, and it updates itself like always.
+
 # v1.11.0
 
 - The popup can show frames and milliseconds together, like "1.80 frames (7.5 ms) late". Choose Frames, Milliseconds or Both in the settings.
-- New logo.
 
 # v1.10.0
 

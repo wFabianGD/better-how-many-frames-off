@@ -1,4 +1,4 @@
-# Better How Many Frames Off?
+# Framed
 
 **This is a modified version made by FabianGD. I am NOT the creator of the original mod.**
 

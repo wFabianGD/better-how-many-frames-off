@@ -6,9 +6,9 @@
         "mac": "2.2091"
     },
     "id": "fabiangd.better-how-many-frames-off",
-    "name": "Better How Many Frames Off?",
-    "version": "v1.11.0",
-    "description": "FabianGD's modified version of \"How Many Frames Off?\" by taiagoglazer. Adds click windows, trends, pass rates, stats for every spot you die at and a graph of how well you're playing.",
+    "name": "Framed",
+    "version": "v1.12.0",
+    "description": "Shows how many frames off you were when you die, with timing stats for every spot and a graph of how well you're playing. FabianGD's modified version of \"How Many Frames Off?\" by taiagoglazer.",
     "tags": [
         "gameplay",
         "utility"

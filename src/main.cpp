@@ -1,4 +1,4 @@
-// Better How Many Frames Off?, by FabianGD. Based on How Many Frames Off? by taiagoglazer
+// Framed, by FabianGD. Based on How Many Frames Off? by taiagoglazer
 // (https://github.com/Grief618/how-many-frames-off), who wrote the original recording and replay.
 //
 // When you die, finds the closest moment a click would have saved you and tells you how many frames
