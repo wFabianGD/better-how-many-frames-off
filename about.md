@@ -34,9 +34,9 @@ When you die, it tells you how many frames early or late your click or release w
 **Other changes**
 
 - There is a version for Geometry Dash 2.2091 and one for 2.2081 (Windows only). The original is only for 2.2091.
-- Does less work while you play and after a death.
+- Does less work while you play, and doesn't freeze the game after a death.
 - Removed the "closest click that would have saved it" line.
-- Removed the automatic updates, which download the original mod.
+- The automatic updates come from FabianGD's GitHub, not from the original mod. You can turn them off.
 
 ## Credits
 

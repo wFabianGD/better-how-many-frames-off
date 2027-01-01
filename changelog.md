@@ -1,3 +1,9 @@
+# v1.8.0
+
+- No more freeze after a death: the calculation is spread over many frames instead of one. The results are the same, and the popup shows up a moment later. New setting: Balanced or Smooth.
+- Saving the stats no longer makes the game stutter.
+- Automatic updates are back, now for this version: it checks FabianGD's GitHub from the main menu, and a newer version loads the next time you start GD. You can turn this off in the settings.
+
 # v1.7.1
 
 - The graphs can be zoomed with the mouse wheel (or two fingers) and dragged left and right. The height follows what's in view, and "Show all" goes back.

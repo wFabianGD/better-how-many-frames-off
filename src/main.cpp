@@ -593,6 +593,47 @@ struct Divergence {
 };
 Divergence* g_divergence = nullptr;
 
+// Measuring a death takes up to 1000 replays, too many for one frame. So every finished replay is
+// remembered, and when this frame's time is up the search stops and everything is put back. The next
+// frame starts the search over, gets all the finished replays from here, and carries on with new ones.
+struct Job {
+    struct Played {
+        std::optional<int> died;
+        GameObject* killer = nullptr;
+        Divergence divergence;
+        double ms = 0;
+        int pass = 0;  // the last one that needed it
+    };
+    bool running = false;
+    float percent = 0;             // where you died
+    int pass = 0;                  // one per frame
+    std::unordered_map<std::string, Played> played;
+    double used = 0;               // time the replays of this pass took when they really ran, in ms
+    std::optional<double> budget;  // ms per frame, nothing = all in one go
+    std::optional<std::chrono::steady_clock::time_point> until;
+    bool ranOne = false;           // every frame gets at least one new replay done
+    std::optional<int> trusted;    // a start tick where your real inputs died when you did
+    bool drifted = false;          // ...and where they don't any more
+    bool planned = false;          // g_objPlan and the others are filled in
+    std::vector<ObjState> objs;    // every object of the replay window, when the job began
+    std::unordered_set<GameObject*> moving;
+    std::vector<EnhancedGameObject*> actObjs;
+};
+Job g_job;
+int g_drifts = 0;                  // in this level
+constexpr int kMaxDrifts = 3;      // after this many, measure in one go again: right matters more than smooth
+
+struct TimeIsUp {};
+struct Drifted {};
+
+void clearJob() {
+    g_job = {};
+    g_objPlan.clear();
+    g_objStep.clear();
+    g_objPlanHit.clear();
+    g_actPlan.clear();
+}
+
 constexpr float kObjRange = 450.f;  // record objects this far left/right of the player
 constexpr float kGridRange = 250.f; // same, for the ones that are off screen or invisible
 
@@ -667,6 +708,8 @@ bool settingEnabled() { return Mod::get()->getSettingValue<bool>("enabled"); }
 int settingThreshold() { return static_cast<int>(Mod::get()->getSettingValue<int64_t>("threshold")); }
 int settingFrameRate() { return std::max<int>(1, static_cast<int>(Mod::get()->getSettingValue<int64_t>("frame-rate"))); }
 bool settingNoclip() { return Mod::get()->getSettingValue<bool>("noclip"); }
+// How many ms of replays go into one frame after a death.
+double settingFrameBudget() { return Mod::get()->getSettingValue<std::string>("calculation") == "Smooth" ? 2.0 : 4.0; }
 bool settingDebug() { return Mod::get()->getSettingValue<bool>("debug"); }
 bool settingShowFarOff() { return Mod::get()->getSettingValue<bool>("show-very-far-off"); }
 float settingMinPercent() { return static_cast<float>(Mod::get()->getSettingValue<double>("min-percent")); }
@@ -677,6 +720,7 @@ void resetHistory() {
         if (static_cast<int>(g_spareTicks.size()) < kMaxTicks) g_spareTicks.push_back(Tick::reuse(std::move(t)));
     g = State{};
     g.off = !settingEnabled();
+    clearJob();
 }
 
 // How long recording takes while you play, for the log.
@@ -1197,6 +1241,39 @@ std::optional<int> simulate(GJBaseGameLayer* layer, int start, int end, std::vec
     return std::nullopt;
 }
 
+// Like simulate, but never does the same replay twice for one death.
+std::optional<int> replay(GJBaseGameLayer* layer, int start, int end, std::vector<Event> const& events) {
+    std::string key;
+    auto add = [&](auto const& v) { key.append(reinterpret_cast<char const*>(&v), sizeof v); };
+    add(start);
+    add(end);
+    add(g_divergence != nullptr);
+    for (auto& e : events) {
+        add(e.time);
+        add(e.player);
+        key += static_cast<char>(e.down + 2 * e.pre + 4 * e.split);
+    }
+    auto it = g_job.played.find(key);
+    if (it == g_job.played.end()) {
+        if (g_job.drifted) throw Drifted{};
+        auto from = std::chrono::steady_clock::now();
+        if (g_job.until && g_job.ranOne && from >= *g_job.until) throw TimeIsUp{};
+        g_job.ranOne = true;
+        Job::Played p;
+        p.died = simulate(layer, start, end, events);
+        p.killer = g_simKiller;
+        if (g_divergence) p.divergence = *g_divergence;
+        p.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+        it = g_job.played.emplace(std::move(key), std::move(p)).first;
+    }
+    auto& p = it->second;
+    // The time limits of the search have to come out the same in every pass.
+    if (p.pass != g_job.pass) { p.pass = g_job.pass; g_job.used += p.ms; }
+    g_simKiller = p.killer;
+    if (g_divergence) *g_divergence = p.divergence;
+    return p.died;
+}
+
 // Which input the result is about.
 enum class Kind {
     Click,          // your press + release moved together (a tap, like a cube jump)
@@ -1220,6 +1297,7 @@ struct Analysis {
     bool unsure = false;   // something closer couldn't be checked
     bool releaseCase = false; // the deciding input was a release (wave, ship holds)
     std::string failReason;
+    bool paused = false;   // not done yet: call again on the next frame
 };
 
 // Narrows down between a value that dies and one that survives.
@@ -1428,8 +1506,13 @@ struct ButtonHookPause {
     }
 };
 
+double g_longest = 0;  // the most time one frame of this death took, in ms
+
 Analysis analyze(GJBaseGameLayer* layer) {
     Analysis out;
+    ++g_job.pass;
+    g_job.used = 0;
+    g_job.ranOne = false;
     auto const enteredAt = std::chrono::steady_clock::now();
     int death = g.deathTick;
     if (death < 0 || !tickAt(death)) { out.failReason = "no history"; return out; }
@@ -1440,7 +1523,7 @@ Analysis analyze(GJBaseGameLayer* layer) {
         if (auto t = tickAt(i); t && t->captured)
             moved = std::max({moved, std::abs(t->floorY - layer->getMinPortalY()), std::abs(t->ceilingY - layer->getMaxPortalY())});
     }
-    if (moved > 0.01f) log::info("floor/ceiling moved {:.2f} before the death | spider {}", moved, tickAt(death)->players[0].fields.m_isSpider);
+    if (moved > 0.01f && g_job.pass == 1) log::info("floor/ceiling moved {:.2f} before the death | spider {}", moved, tickAt(death)->players[0].fields.m_isSpider);
 
     int threshold = settingThreshold();
     int windowTicks = static_cast<int>(std::ceil(threshold * static_cast<double>(kPhysicsTPS) / settingFrameRate()));
@@ -1521,90 +1604,96 @@ Analysis analyze(GJBaseGameLayer* layer) {
     ButtonHookPause hookPause;
     TrailGuard trailGuard(layer);
     g_simulating = true;
-    auto const analysisAt = std::chrono::steady_clock::now();
-    auto startedAt = analysisAt;  // what the time limits count from
+    double startedAt = 0;  // what the time limits count from, in ms of replays
     int sims = 0;
 
     // Find level objects that moved/rotated/toggled during the replay window, and
     // plan where to put them on each tick. Everything else stays as it is.
-    std::unordered_map<GameObject*, ObjState> nowObjs;  // their state right now
-    g_objPlan.clear();
-    g_objStep.clear();
-    g_objPlanHit.clear();
-    for (int i = start; i <= death; ++i) {
-        for (auto& s : tickAt(i)->objs) {
-            if (!nowObjs.contains(s.obj)) nowObjs.emplace(s.obj, ObjState::read(s.obj));
+    auto& moving = g_job.moving;
+    bool plan = !g_job.planned;
+    if (plan) {
+        std::unordered_map<GameObject*, ObjState> nowObjs;  // their state right now
+        for (int i = start; i <= death; ++i)
+            for (auto& s : tickAt(i)->objs)
+                if (!nowObjs.contains(s.obj)) nowObjs.emplace(s.obj, ObjState::read(s.obj));
+        for (int i = start; i <= death; ++i) {
+            for (auto& s : tickAt(i)->objs)
+                if (!s.same(nowObjs.at(s.obj))) moving.insert(s.obj);
+            for (auto& s : tickAt(i)->objsHit) moving.insert(s.obj);
         }
+        for (auto& [o, s] : nowObjs) g_job.objs.push_back(s);
+    } else {
+        // The level goes on between the frames, so others can have started moving.
+        for (auto& s : g_job.objs)
+            if (!moving.contains(s.obj) && !s.same(ObjState::read(s.obj))) { moving.insert(s.obj); plan = true; }
     }
-    std::unordered_set<GameObject*> moving;
-    for (int i = start; i <= death; ++i) {
-        for (auto& s : tickAt(i)->objs)
-            if (!s.same(nowObjs.at(s.obj))) moving.insert(s.obj);
-        for (auto& s : tickAt(i)->objsHit) moving.insert(s.obj);
-    }
-    // Every replay leaves these objects somewhere else, so each tick places all of them, also on
-    // ticks where one wasn't recorded (out of range): then the nearest earlier record counts, or
-    // its first one.
-    std::map<GameObject*, ObjState const*> known;
-    for (int i = death; i >= start; --i)
-        for (auto& s : tickAt(i)->objs)
-            if (moving.contains(s.obj)) known[s.obj] = &s;
-    std::unordered_set<GameObject*> movedLate;  // changed again partway through the tick before
-    for (int i = start; i <= death; ++i) {
-        auto& plan = g_objPlan[i];
-        auto& step = g_objStep[i];
-        plan.reserve(known.size());
-        for (auto& s : tickAt(i)->objs) {
-            if (!moving.contains(s.obj)) continue;
-            auto& k = known[s.obj];
-            if (i > start && (movedLate.contains(s.obj) || !k->same(s) || k->rectDirty != s.rectDirty)) step.push_back(s);
-            movedLate.erase(s.obj);
-            k = &s;
+    if (plan) {
+        g_objPlan.clear();
+        g_objStep.clear();
+        g_objPlanHit.clear();
+        // Every replay leaves these objects somewhere else, so each tick places all of them, also on
+        // ticks where one wasn't recorded (out of range): then the nearest earlier record counts, or
+        // its first one.
+        std::map<GameObject*, ObjState const*> known;
+        for (int i = death; i >= start; --i)
+            for (auto& s : tickAt(i)->objs)
+                if (moving.contains(s.obj)) known[s.obj] = &s;
+        std::unordered_set<GameObject*> movedLate;  // changed again partway through the tick before
+        for (int i = start; i <= death; ++i) {
+            auto& plan = g_objPlan[i];
+            auto& step = g_objStep[i];
+            plan.reserve(known.size());
+            for (auto& s : tickAt(i)->objs) {
+                if (!moving.contains(s.obj)) continue;
+                auto& k = known[s.obj];
+                if (i > start && (movedLate.contains(s.obj) || !k->same(s) || k->rectDirty != s.rectDirty)) step.push_back(s);
+                movedLate.erase(s.obj);
+                k = &s;
+            }
+            for (auto o : movedLate) step.push_back(*known[o]);  // not recorded this tick
+            movedLate.clear();
+            for (auto& [o, s] : known) plan.push_back(*s);
+            for (auto& s : tickAt(i)->objsHit) {
+                g_objPlanHit[i].push_back(s);
+                movedLate.insert(s.obj);
+            }
         }
-        for (auto o : movedLate) step.push_back(*known[o]);  // not recorded this tick
-        movedLate.clear();
-        for (auto& [o, s] : known) plan.push_back(*s);
-        for (auto& s : tickAt(i)->objsHit) {
-            g_objPlanHit[i].push_back(s);
-            movedLate.insert(s.obj);
-        }
-    }
-    // Nothing is recorded past the death, so let moving objects carry on the way they were going.
-    if (auto a = tickAt(death - 1), b = tickAt(death); a && b) {
-        std::map<GameObject*, ObjState const*> prev;
-        for (auto& s : a->objs) if (moving.contains(s.obj)) prev[s.obj] = &s;
-        for (auto& s : b->objs) {
-            auto it = prev.find(s.obj);
-            if (it == prev.end()) continue;
-            auto& o = *it->second;
-            double dx = s.x - o.x, dy = s.y - o.y;
-            float rx = s.rotX - o.rotX, ry = s.rotY - o.rotY;
-            if ((dx == 0 && dy == 0 && rx == 0 && ry == 0) || std::abs(dx) > 10 || std::abs(dy) > 10
-                || std::abs(rx) > 30 || std::abs(ry) > 30) continue;
-            for (int n = 1; n < kSurviveTicks; ++n) {
-                auto f = s;
-                f.last = ccp(s.x + dx * (n - 1), s.y + dy * (n - 1));
-                f.x += dx * n;
-                f.y += dy * n;
-                f.rotX += rx * n;
-                f.rotY += ry * n;
-                f.rectDirty = true;
-                g_objPlan[death + n].push_back(f);
+        // Nothing is recorded past the death, so let moving objects carry on the way they were going.
+        if (auto a = tickAt(death - 1), b = tickAt(death); a && b) {
+            std::map<GameObject*, ObjState const*> prev;
+            for (auto& s : a->objs) if (moving.contains(s.obj)) prev[s.obj] = &s;
+            for (auto& s : b->objs) {
+                auto it = prev.find(s.obj);
+                if (it == prev.end()) continue;
+                auto& o = *it->second;
+                double dx = s.x - o.x, dy = s.y - o.y;
+                float rx = s.rotX - o.rotX, ry = s.rotY - o.rotY;
+                if ((dx == 0 && dy == 0 && rx == 0 && ry == 0) || std::abs(dx) > 10 || std::abs(dy) > 10
+                    || std::abs(rx) > 30 || std::abs(ry) > 30) continue;
+                for (int n = 1; n < kSurviveTicks; ++n) {
+                    auto f = s;
+                    f.last = ccp(s.x + dx * (n - 1), s.y + dy * (n - 1));
+                    f.x += dx * n;
+                    f.y += dy * n;
+                    f.rotX += rx * n;
+                    f.rotY += ry * n;
+                    f.rectDirty = true;
+                    g_objPlan[death + n].push_back(f);
+                }
             }
         }
     }
-    std::map<GameObject*, ObjState> liveObjs;  // the moving ones, to put back afterwards
-    for (auto& [o, s] : nowObjs) if (moving.contains(o)) liveObjs.emplace(o, s);
+    std::vector<ObjState> liveObjs;  // the moving ones, to put back afterwards
+    for (auto& s : g_job.objs) if (moving.contains(s.obj)) liveObjs.push_back(ObjState::read(s.obj));
     // Same for which orbs are used right now.
     auto liveArea = areaObjects(layer);
     std::vector<Activation> liveActs;
-    g_actPlan.clear();
     std::unordered_map<EnhancedGameObject*, size_t> actIndex;
-    for (int i = start; i <= death; ++i) {
+    for (int i = start; i <= death && !g_job.planned; ++i) {
         for (auto& a : tickAt(i)->acts) {
             auto [it, fresh] = actIndex.try_emplace(a.obj, g_actPlan.size());
             if (fresh) {
-                liveActs.push_back(Activation::read(a.obj));
+                g_job.actObjs.push_back(a.obj);
                 g_actPlan.emplace_back();
             }
             auto& runs = g_actPlan[it->second];
@@ -1612,8 +1701,10 @@ Analysis analyze(GJBaseGameLayer* layer) {
             else runs.push_back({i, a});
         }
     }
+    g_job.planned = true;
+    for (auto o : g_job.actObjs) liveActs.push_back(Activation::read(o));
     auto restoreObjects = [&] {
-        for (auto& [o, s] : liveObjs) s.apply();
+        for (auto& s : liveObjs) s.apply();
         for (auto& a : liveActs) a.apply();
         setAreaObjects(layer, liveArea);
     };
@@ -1636,12 +1727,13 @@ Analysis analyze(GJBaseGameLayer* layer) {
         if (auto it = trust.find(s); it != trust.end()) return it->second;
         Divergence div;
         g_divergence = &div;
-        auto died = simulate(layer, s, death + 4, all);
+        auto died = replay(layer, s, death + 4, all);
         g_divergence = nullptr;
         ++sims;
         bool ok = died && *died == death;
         trust[s] = ok;
         if (ok) {
+            g_job.trusted = s;
             ++trustedCount;
             if (div.tick >= 0) ++offPath;
         } else {
@@ -1670,11 +1762,11 @@ Analysis analyze(GJBaseGameLayer* layer) {
         for (int extra = 0;; ++extra) {
             sortEvents(evs);
             ++sims;
-            auto died = simulate(layer, s, end, evs);
+            auto died = replay(layer, s, end, evs);
             if (!died) return true;
             if (*died < death + kPastTicks) return false;
             // Heavy level: stop looking for extra clicks rather than freeze the game.
-            if (extra >= 2 || std::chrono::steady_clock::now() - startedAt > std::chrono::milliseconds(400)) return false;
+            if (extra >= 2 || g_job.used - startedAt > 400) return false;
             auto const& held = tickAt(s)->players[mine].holding;
             auto it = held.find(static_cast<int>(PlayerButton::Jump));
             bool down = it != held.end() && it->second;
@@ -1691,7 +1783,7 @@ Analysis analyze(GJBaseGameLayer* layer) {
                 addInput(more, t, !down);
                 sortEvents(more);
                 ++sims;
-                auto d2 = simulate(layer, s, end, more);
+                auto d2 = replay(layer, s, end, more);
                 if (!d2) return true;
                 if (*d2 > bestDeath) { bestDeath = *d2; bestT = t; }
             }
@@ -1702,7 +1794,7 @@ Analysis analyze(GJBaseGameLayer* layer) {
 
     // Closest first: quarter ticks for the near misses (some gaps are thinner than a tick), then whole ones.
     auto stepAfter = [&](double d) {
-        bool quick = std::chrono::steady_clock::now() - startedAt > std::chrono::milliseconds(150);
+        bool quick = g_job.used - startedAt > 150;
         return d < 8.0 && !quick ? d + 0.25 : std::floor(d) + 1.0;
     };
 
@@ -1804,122 +1896,140 @@ Analysis analyze(GJBaseGameLayer* layer) {
         }
     };
 
-    if (press) {
-        double tp = all[*press].time;
-        if (release) {
-            double tr = all[*release].time;
-            // Whole tap moved (cube, ball, orbs...).
-            searchMove({*press, *release}, lowT - tp, highT - tr, Kind::Click);
-            // Only the release moved (wave, ship...).
-            searchMove({*release}, tp + kEps - tr, highT - tr, Kind::Release);
-            // Only the press moved.
-            searchMove({*press}, lowT - tp, tr - kEps - tp, Kind::Press);
-        } else {
-            // Still holding when you died: move the press, or let go somewhere.
-            searchMove({*press}, lowT - tp, highT - tp, Kind::Press);
-            searchAdd(tp + kEps, Kind::MissedRelease, [&](double t) {
+    bool cutShort = false;  // not everything could be checked
+    double windowFrom = 0;
+    int searchSims = 0;
+    if (g_job.budget) g_job.until = searchAt + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double, std::milli>(*g_job.budget));
+    else g_job.until.reset();
+    // The level went on since the last frame. Replays only mean something while your real inputs
+    // still die where you did.
+    if (g_job.pass > 1 && g_job.trusted) {
+        auto died = simulate(layer, *g_job.trusted, death + 4, all);
+        g_job.drifted = !died || *died != death;
+    }
+    try {
+        if (press) {
+            double tp = all[*press].time;
+            if (release) {
+                double tr = all[*release].time;
+                // Whole tap moved (cube, ball, orbs...).
+                searchMove({*press, *release}, lowT - tp, highT - tr, Kind::Click);
+                // Only the release moved (wave, ship...).
+                searchMove({*release}, tp + kEps - tr, highT - tr, Kind::Release);
+                // Only the press moved.
+                searchMove({*press}, lowT - tp, tr - kEps - tp, Kind::Press);
+            } else {
+                // Still holding when you died: move the press, or let go somewhere.
+                searchMove({*press}, lowT - tp, highT - tp, Kind::Press);
+                searchAdd(tp + kEps, Kind::MissedRelease, [&](double t) {
+                    auto evs = all;
+                    addInput(evs, t, false);
+                    return evs;
+                });
+            }
+        }
+
+        if (longHold) {
+            searchAdd(start + 1, Kind::MissedRelease, [&](double t) {
                 auto evs = all;
                 addInput(evs, t, false);
                 return evs;
             });
         }
-    }
 
-    if (longHold) {
-        searchAdd(start + 1, Kind::MissedRelease, [&](double t) {
-            auto evs = all;
-            addInput(evs, t, false);
-            return evs;
-        });
-    }
-
-    if (!holdingAtDeath) {
-        double lastT = all.empty() ? start + 1 : std::max<double>(start + 1, all.back().time + kEps);
-        // A missed tap...
-        searchAdd(lastT, Kind::MissedPress, [&](double t) {
-            auto evs = all;
-            addInput(evs, t, true);
-            addInput(evs, t + 1.0, false);
-            return evs;
-        });
-        // ...or a missed hold (wave, ship).
-        searchAdd(lastT, Kind::MissedPress, [&](double t) {
-            auto evs = all;
-            addInput(evs, t, true);
-            return evs;
-        });
-    }
-
-    auto const windowAt = std::chrono::steady_clock::now();
-    int const searchSims = sims;
-    // How big was the gap? Keep going past the closest fix until it kills you again. Only for close
-    // calls: that's the only popup that shows it.
-    if (best && settingShowWindow() && std::abs(best->ticks) * settingFrameRate() / kPhysicsTPS <= threshold) {
-        // The time limits start over, or a slow search would make the gap look smaller than it is.
-        startedAt = std::chrono::steady_clock::now();
-        double good = 0.0;
-        std::optional<double> bad;
-        while (good < kMaxWindow) {
-            double room = std::abs(probe.limit - probe.at);
-            double next = std::min({good + (good < 4.0 ? 0.25 : 1.0), kMaxWindow, room});
-            if (next - good < 1e-6) break;  // can't move further this way
-            if (std::chrono::steady_clock::now() - startedAt > std::chrono::milliseconds(kWindowBudgetMs)) break;
-            auto ok = probe.works(probe.at + probe.dir * next);
-            if (!ok) break;
-            if (!*ok) { bad = next; break; }
-            good = next;
+        if (!holdingAtDeath) {
+            double lastT = all.empty() ? start + 1 : std::max<double>(start + 1, all.back().time + kEps);
+            // A missed tap...
+            searchAdd(lastT, Kind::MissedPress, [&](double t) {
+                auto evs = all;
+                addInput(evs, t, true);
+                addInput(evs, t + 1.0, false);
+                return evs;
+            });
+            // ...or a missed hold (wave, ship).
+            searchAdd(lastT, Kind::MissedPress, [&](double t) {
+                auto evs = all;
+                addInput(evs, t, true);
+                return evs;
+            });
         }
-        if (bad) {
-            startedAt = std::chrono::steady_clock::now();
-            good = refine(*bad, good, [&](double w) { return probe.works(probe.at + probe.dir * w).value_or(false); });
+
+        windowFrom = g_job.used;
+        searchSims = sims;
+        // How big was the gap? Keep going past the closest fix until it kills you again. Only for close
+        // calls: that's the only popup that shows it.
+        if (best && settingShowWindow() && std::abs(best->ticks) * settingFrameRate() / kPhysicsTPS <= threshold) {
+            // The time limits start over, or a slow search would make the gap look smaller than it is.
+            startedAt = g_job.used;
+            double good = 0.0;
+            std::optional<double> bad;
+            while (good < kMaxWindow) {
+                double room = std::abs(probe.limit - probe.at);
+                double next = std::min({good + (good < 4.0 ? 0.25 : 1.0), kMaxWindow, room});
+                if (next - good < 1e-6) break;  // can't move further this way
+                if (g_job.used - startedAt > kWindowBudgetMs) break;
+                auto ok = probe.works(probe.at + probe.dir * next);
+                if (!ok) break;
+                if (!*ok) { bad = next; break; }
+                good = next;
+            }
+            if (bad) {
+                startedAt = g_job.used;
+                good = refine(*bad, good, [&](double w) { return probe.works(probe.at + probe.dir * w).value_or(false); });
+            }
+            best->window = good;
+            best->windowOpen = !bad;
         }
-        best->window = good;
-        best->windowOpen = !bad;
+
+    } catch (TimeIsUp) {
+        out.paused = true;
+    } catch (Drifted) {
+        cutShort = true;
+        ++g_drifts;
+        log::info("the level changed too much since the death, stopped after {} frames ({} times in this level)", g_job.pass, g_drifts);
     }
+    g_divergence = nullptr;
 
     auto const doneAt = std::chrono::steady_clock::now();
-    out.result = best;
-    out.unsure = firstSkipped < (best ? std::abs(best->ticks) - 1e-6 : static_cast<double>(maxTicks));
-    if (!out.result) {
-        if (trustedCount == 0) {
-            out.failReason = firstBadDeath && *firstBadDeath >= 0
-                ? fmt::format("replay died {} ticks off", *firstBadDeath - death)
-                : std::string("replay survived");
-        } else {
-            out.farOff = true;
-            out.failReason = "no input within the search saves it";
+    if (!out.paused) {
+        out.result = best;
+        out.unsure = cutShort || firstSkipped < (best ? std::abs(best->ticks) - 1e-6 : static_cast<double>(maxTicks));
+        if (!out.result) {
+            if (trustedCount == 0) {
+                out.failReason = firstBadDeath && *firstBadDeath >= 0
+                    ? fmt::format("replay died {} ticks off", *firstBadDeath - death)
+                    : std::string("replay survived");
+            } else {
+                out.farOff = true;
+                out.failReason = "no input within the search saves it";
+            }
         }
-    }
 
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - analysisAt).count();
-    log::info("death tick {} | window {}..{} | press {} release {} | tick before death [{}] death tick [{}] | starts trusted {} untrusted {} off path {} | {} replays in {} ms",
-        death, start, death,
-        press ? fmt::format("{:.3f}", all[*press].time) : std::string("none"),
-        release ? fmt::format("{:.3f}", all[*release].time) : std::string("none"),
-        opsString(death - 1), opsString(death), trustedCount, untrustedCount, offPath, sims, ms);
-    auto objDesc = [](GameObject* o) {
-        return o ? fmt::format("id {} type {} at ({:.1f}, {:.1f})", o->m_objectID, static_cast<int>(o->m_objectType),
-                               o->m_positionX, o->m_positionY)
-                 : std::string("none");
-    };
-    if (!found.empty()) log::info("  would have saved it:{}", found);
-    if (firstBadStart) {
-        log::info("  first untrusted start {}: replay {} | path differs from tick {} (dx {:.2f} dy {:.2f}) | moving objects {} | real killer {} | replay killer {}",
-            *firstBadStart, *firstBadDeath >= 0 ? fmt::format("died at {}", *firstBadDeath) : std::string("survived"),
-            firstBadDiv.tick, firstBadDiv.dx, firstBadDiv.dy, moving.size(), objDesc(g.killer), objDesc(firstBadKiller));
-        if (!firstBadDiv.detail.empty()) log::info("  {}", firstBadDiv.detail);
-        if (firstBadDiv.tick < 0) {
-            log::info("  real hit: {}", g.hit);
-            log::info("  replay:   {}", firstBadDiv.hit);
+        log::info("death tick {} | window {}..{} | press {} release {} | tick before death [{}] death tick [{}] | starts trusted {} untrusted {} off path {} | {} replays in {:.0f} ms",
+            death, start, death,
+            press ? fmt::format("{:.3f}", all[*press].time) : std::string("none"),
+            release ? fmt::format("{:.3f}", all[*release].time) : std::string("none"),
+            opsString(death - 1), opsString(death), trustedCount, untrustedCount, offPath, sims, g_job.used);
+        auto objDesc = [](GameObject* o) {
+            return o ? fmt::format("id {} type {} at ({:.1f}, {:.1f})", o->m_objectID, static_cast<int>(o->m_objectType),
+                                   o->m_positionX, o->m_positionY)
+                     : std::string("none");
+        };
+        if (!found.empty()) log::info("  would have saved it:{}", found);
+        if (firstBadStart) {
+            log::info("  first untrusted start {}: replay {} | path differs from tick {} (dx {:.2f} dy {:.2f}) | moving objects {} | real killer {} | replay killer {}",
+                *firstBadStart, *firstBadDeath >= 0 ? fmt::format("died at {}", *firstBadDeath) : std::string("survived"),
+                firstBadDiv.tick, firstBadDiv.dx, firstBadDiv.dy, moving.size(), objDesc(g.killer), objDesc(firstBadKiller));
+            if (!firstBadDiv.detail.empty()) log::info("  {}", firstBadDiv.detail);
+            if (firstBadDiv.tick < 0) {
+                log::info("  real hit: {}", g.hit);
+                log::info("  replay:   {}", firstBadDiv.hit);
+            }
         }
     }
     g_simulating = false;
     g_simDied = false;
     restoreObjects();
-    g_objPlan.clear();
-    g_objStep.clear();
-    g_objPlanHit.clear();
-    g_actPlan.clear();
 
     // Put both players back exactly as they were.
     layerNow.apply(layer);
@@ -1936,9 +2046,11 @@ Analysis analyze(GJBaseGameLayer* layer) {
     trailGuard.restore();
     newNodes.clean();
     auto took = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
-    log::info("  time: setup {:.1f} ms, search {:.1f} ms ({} replays), window {:.1f} ms ({}), putting back {:.1f} ms",
-        took(enteredAt, searchAt), took(searchAt, windowAt), searchSims, took(windowAt, doneAt), sims - searchSims,
-        took(doneAt, std::chrono::steady_clock::now()));
+    if (!out.paused)
+        log::info("  time: {} frame(s), setup {:.1f} ms, search {:.1f} ms ({} replays), window {:.1f} ms ({}), putting back {:.1f} ms, longest frame {:.1f} ms",
+            g_job.pass, took(enteredAt, searchAt), windowFrom, searchSims, g_job.used - windowFrom, sims - searchSims,
+            took(doneAt, std::chrono::steady_clock::now()), std::max(g_longest, took(enteredAt, std::chrono::steady_clock::now())));
+    g_longest = out.paused ? std::max(g_longest, took(enteredAt, std::chrono::steady_clock::now())) : 0;
 
     return out;
 }
@@ -2034,6 +2146,61 @@ void showResult(PlayLayer* layer, Result const& r, bool unsure, std::vector<std:
         end = std::max(boxes, static_cast<int>(std::lround(frames + r.window * settingFrameRate() / kPhysicsTPS)));
     }
     showPanel(layer, title, "", late ? ccColor3B{255, 160, 70} : ccColor3B{110, 200, 255}, late ? -boxes : boxes, late ? -end : end, lines);
+}
+
+// Measures the last death and shows the popup. Only does a part of it per call unless `finish` is set,
+// so call it on every frame while g.pending.
+void measureDeath(PlayLayer* pl, bool finish) {
+    auto layer = static_cast<GJBaseGameLayer*>(pl);
+    auto dead = playerAt(layer, g.deathPlayer);
+    auto stop = [] {
+        g.pending = false;
+        g.noclipHit = false;
+        g_longest = 0;
+        clearJob();
+    };
+    if (!dead || (!dead->m_isDead && !g.noclipHit)) {
+        log::info("no popup: the player was already alive again");
+        return stop();
+    }
+    if (!g_job.running) {
+        Cost::report();
+        float percent = pl->getCurrentPercent();
+        if (!settingEnabled()) {
+            log::info("no popup: turned off in settings");
+            return stop();
+        }
+        if (percent < settingMinPercent()) {
+            log::info("no popup: died at {:.2f}%, setting is {:.2f}%", percent, settingMinPercent());
+            return stop();
+        }
+        if (percent - g.startPercent < settingMinRun()) {
+            log::info("no popup: run {:.2f}% to {:.2f}% is shorter than {:.2f}%", g.startPercent, percent, settingMinRun());
+            return stop();
+        }
+        g_job.running = true;
+        g_job.percent = percent;
+    }
+    // After a noclip hit you're still playing, so that can't wait.
+    bool split = !finish && !g.noclipHit && g_drifts < kMaxDrifts;
+    g_job.budget = split ? std::optional(settingFrameBudget()) : std::nullopt;
+    auto a = analyze(layer);
+    if (a.paused) return;
+    float percent = g_job.percent;
+    if (a.result) {
+        log::info("result: {:.3f} ticks {} (kind {}){}", std::abs(a.result->ticks),
+            a.result->ticks > 0 ? "late" : "early", static_cast<int>(a.result->kind), a.unsure ? " unsure" : "");
+        log::info("window: {}{:.3f} ticks", a.result->windowOpen ? "at least " : "", a.result->window);
+        showResult(pl, *a.result, a.unsure, recordMiss(*a.result, a.unsure, percent));
+    } else if (a.farOff) {
+        log::info("very far off ({})", a.failReason);
+        showFarOff(pl, a.unsure);
+    } else {
+        log::info("can't measure: {}", a.failReason);
+        if (settingDebug())
+            showPanel(pl, "can't measure", a.failReason, {170, 170, 170}, std::nullopt);
+    }
+    stop();
 }
 
 } // namespace
@@ -2152,38 +2319,9 @@ class $modify(FCBaseLayer, GJBaseGameLayer) {
     void update(float dt) {
         bool playing = !g.off && !m_isPlatformer && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this;
         if (playing) store::frame();
-        // Run the replay once, on the frame after you die (never inside GD's own physics step).
+        // Starts on the frame after you die (never inside GD's own physics step) and takes a few frames.
         if (g.pending && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this) {
-            g.pending = false;
-            Cost::report();
-            auto pl = static_cast<PlayLayer*>(static_cast<GJBaseGameLayer*>(this));
-            auto dead = playerAt(this, g.deathPlayer);
-            float percentAtDeath = pl->getCurrentPercent();
-            if (!dead || (!dead->m_isDead && !g.noclipHit)) {
-                log::info("no popup: the player was already alive again");
-            } else if (!settingEnabled()) {
-                log::info("no popup: turned off in settings");
-            } else if (percentAtDeath < settingMinPercent()) {
-                log::info("no popup: died at {:.2f}%, setting is {:.2f}%", percentAtDeath, settingMinPercent());
-            } else if (percentAtDeath - g.startPercent < settingMinRun()) {
-                log::info("no popup: run {:.2f}% to {:.2f}% is shorter than {:.2f}%", g.startPercent, percentAtDeath, settingMinRun());
-            } else {
-                auto a = analyze(this);
-                if (a.result) {
-                    log::info("result: {:.3f} ticks {} (kind {}){}", std::abs(a.result->ticks),
-                        a.result->ticks > 0 ? "late" : "early", static_cast<int>(a.result->kind), a.unsure ? " unsure" : "");
-                    log::info("window: {}{:.3f} ticks", a.result->windowOpen ? "at least " : "", a.result->window);
-                    showResult(pl, *a.result, a.unsure, recordMiss(*a.result, a.unsure, percentAtDeath));
-                } else if (a.farOff) {
-                    log::info("very far off ({})", a.failReason);
-                    showFarOff(pl, a.unsure);
-                } else {
-                    log::info("can't measure: {}", a.failReason);
-                    if (settingDebug())
-                        showPanel(pl, "can't measure", a.failReason, {170, 170, 170}, std::nullopt);
-                }
-            }
-            g.noclipHit = false;
+            measureDeath(static_cast<PlayLayer*>(static_cast<GJBaseGameLayer*>(this)), false);
             store::skipFrame();  // that wasn't the game being slow
         }
         GJBaseGameLayer::update(dt);
@@ -2298,6 +2436,7 @@ class $modify(FCPlayLayer, PlayLayer) {
     static void openLevel(GJGameLevel* level) {
         resetHistory();
         g_known.clear();
+        g_drifts = 0;
         store::open(level);
     }
 
@@ -2317,6 +2456,8 @@ class $modify(FCPlayLayer, PlayLayer) {
     }
 
     void resetLevel() {
+        // Respawning before it was done: do the rest now, the new run needs the level.
+        if (g.pending && g_job.running) measureDeath(this, true);
         endRun();
         resetHistory();
         PlayLayer::resetLevel();

@@ -7,7 +7,7 @@
     },
     "id": "fabiangd.better-how-many-frames-off",
     "name": "Better How Many Frames Off?",
-    "version": "v1.7.1",
+    "version": "v1.8.0",
     "description": "FabianGD's modified version of \"How Many Frames Off?\" by taiagoglazer. Adds click windows, trends, pass rates, stats for every spot you die at and a graph of how well you're playing.",
     "tags": [
         "gameplay",
@@ -60,6 +60,13 @@
             "name": "Show why it can't measure",
             "description": "Show a grey popup when a death can't be measured (with the reason), or when the closest working click is outside your frame window. Useful for testing.",
             "default": true
+        },
+        "calculation": {
+            "type": "string",
+            "name": "Calculation after a death",
+            "description": "The replays after a death are spread over many frames. Balanced shows the popup sooner, Smooth keeps your FPS higher but takes longer. The results are the same.",
+            "default": "Balanced",
+            "one-of": ["Balanced", "Smooth"]
         },
         "stats-title": {
             "type": "title",
@@ -263,6 +270,16 @@
                 "slider": true,
                 "input": true
             }
+        },
+        "updates-title": {
+            "type": "title",
+            "name": "Updates"
+        },
+        "auto-update": {
+            "type": "bool",
+            "name": "Update automatically",
+            "description": "Check FabianGD's GitHub for a newer version of this mod when you open the main menu, and install it. It loads the next time you start GD.",
+            "default": true
         }
     },
     "developers": [

@@ -38,6 +38,9 @@ function(setup_mod_from dir)
 endfunction()
 setup_mod_from(${MOD_DIR})
 
+# Microsoft's compiler crashes on this file when it uses the shared precompiled header.
+set_source_files_properties(src/updater.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
 # RelWithDebInfo only inlines functions marked inline. This doesn't change any results, it's just faster.
 if (MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE $<$<CONFIG:RelWithDebInfo>:/Ob2>)

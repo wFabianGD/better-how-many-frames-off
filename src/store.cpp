@@ -2,8 +2,10 @@
 
 #include <Geode/utils/file.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <ctime>
+#include <thread>
 
 #if GEODE_COMP_GD_VERSION >= 22091
 #include <asp/fs/fs.hpp>
@@ -201,6 +203,24 @@ std::optional<matjson::Value> readFile(Path const& dir, std::string const& name,
     return std::nullopt;
 }
 
+bool writeFiles(Path const& path, stats::Level const& level, Path const& sessionPath, std::vector<score::Session> const& sessions) {
+    auto write = [](Path const& to, matjson::Value const& json) {
+        auto res = file::writeStringSafe(to, json.dump(matjson::NO_INDENTATION));
+        if (!res) log::warn("stats: couldn't save: {}", res.unwrapErr());
+        return res.isOk();
+    };
+    bool stats = write(path, toJson(level));
+    return write(sessionPath, sessionsToJson(sessions)) && stats;
+}
+
+// Saves while you play, one at a time.
+struct Writer {
+    std::thread thread;
+    std::atomic<bool> busy = false, failed = false;
+    void wait() { if (thread.joinable()) thread.join(); }
+    ~Writer() { wait(); }
+} g_writer;
+
 long long now() { return static_cast<long long>(std::time(nullptr)); }
 
 // Goes on with the last session, or starts a new one.
@@ -224,6 +244,7 @@ stats::Level& current() { return g_level; }
 
 void open(GJGameLevel* level) {
     save();
+    g_writer.failed = false;  // that was about the level before
     g_level = {};
     g_sessions.clear();
     g_unsaved = 0;
@@ -246,18 +267,23 @@ void open(GJGameLevel* level) {
 }
 
 void save() {
-    if (g_unsaved == 0 || g_path.empty()) return;
-    auto write = [](Path const& path, matjson::Value const& json) {
-        auto res = file::writeStringSafe(path, json.dump(matjson::NO_INDENTATION));
-        if (!res) log::warn("stats: couldn't save: {}", res.unwrapErr());
-        return res.isOk();
-    };
-    bool stats = write(g_path, toJson(g_level)), sessions = write(g_sessionPath, sessionsToJson(g_sessions));
-    if (stats && sessions) g_unsaved = 0;
+    g_writer.wait();
+    if ((g_unsaved == 0 && !g_writer.failed) || g_path.empty()) return;
+    g_writer.failed = !writeFiles(g_path, g_level, g_sessionPath, g_sessions);
+    if (!g_writer.failed) g_unsaved = 0;
 }
 
 void changed() {
-    if (++g_unsaved >= kSaveEvery) save();
+    if (++g_unsaved < kSaveEvery || g_writer.busy || g_path.empty()) return;
+    // You're playing, so only the copy is made here and the rest happens on the side.
+    g_writer.wait();
+    g_writer.busy = true;
+    g_writer.failed = false;
+    g_unsaved = 0;
+    g_writer.thread = std::thread([path = g_path, level = g_level, sessionPath = g_sessionPath, sessions = g_sessions] {
+        g_writer.failed = !writeFiles(path, level, sessionPath, sessions);
+        g_writer.busy = false;
+    });
 }
 
 void leave() {

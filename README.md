@@ -25,6 +25,10 @@ Every release has two files with the same features. Your Geometry Dash version d
 
 Install only one of them, and delete the older file if you copy it into the `mods` folder by hand.
 
+## Updates
+
+The mod checks the [releases of this version](https://github.com/wFabianGD/better-how-many-frames-off/releases) when you open the main menu, at most every 30 minutes. It installs a newer one for your Geometry Dash version, and it loads the next time you start GD. Turn off "Update automatically" in the settings if you don't want that. Versions before 1.8.0 can't do this yet, so update those by hand once.
+
 ## How it works
 
 1. On every physics tick (240 per second) it saves a snapshot of your player. It's the same data practice-mode checkpoints use. It also records the player physics calls GD made that tick, and every click with its exact position inside the tick. That's how mid-tick clicks from Click Between Frames are handled.
@@ -33,6 +37,8 @@ Install only one of them, and delete the older file if you copy it into the `mod
 4. If you didn't click near the death, it tries adding a tap or a hold. If you were still holding when you died, it tries adding a release. If one of your real inputs from the last 250 ms is about as close (within half a tick) as an added click or release, the real one wins. The popup says which one it found: `missed click by 0.16 frames` means you didn't click, and `held 0.16 frames too long` means you didn't let go. A `~` before the number means a closer input couldn't be checked, so it may not be exact.
 
 A result only shows if the replay with your real inputs dies on exactly the same tick you did.
+
+The replays take a few ms of every frame until they're done. If you respawn before that, the rest is done at once. If the level changes too much in the meantime to match your real death, the result gets a `~`, and after the third time in a level it measures in one go there again.
 
 The replay runs after you're already dead, so it can't change your attempt. Only the experimental noclip setting replays while you're still playing.
 
