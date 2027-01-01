@@ -181,23 +181,24 @@ class SessionMenu : public Popup {
 
     void addHistory() {
         GraphData data;
-        data.lines = {{"Accuracy", kGreen, 0.8f, {}}};
+        data.lines = {{"Performance", kWhite, 0.8f, {}}};
         std::vector<score::Session const*> used;
         for (auto& s : store::sessions()) {
-            if (s.attempts < 50) continue;
-            data.lines[0].dots.push_back({static_cast<double>(used.size()), s.accuracy(), !used.empty()});
+            // The same number as in the session tab.
+            auto sum = score::total(s);
+            if (!sum.enough()) continue;
+            data.lines[0].dots.push_back({static_cast<double>(used.size()), sum.performance(), !used.empty()});
             used.push_back(&s);
         }
-        m_content->addChild(text("Accuracy of every session", "bigFont.fnt", 0.45f, {kWidth / 2, 190.f}, 0.5f, 300.f));
+        m_content->addChild(text("Performance of every session", "bigFont.fnt", 0.45f, {kWidth / 2, 190.f}, 0.5f, 300.f));
         std::vector<std::string> dates;
         for (auto s : used) dates.push_back(dateOf(s->start));
         auto dateAt = [dates](double at) {
             auto i = static_cast<size_t>(std::max(0.0, std::round(at)));
             return i < dates.size() ? dates[i] : std::string();
         };
-        data.most = 100;
+        data.normal = 100;
         data.dots = true;
-        data.decimals = 1;
         data.titleOf = dateAt;
         // The first and the last day in view, when there's room for both.
         data.labelsAt = [count = used.size()](zoom::View const& v) {
@@ -208,14 +209,14 @@ class SessionMenu : public Popup {
             return out;
         };
         data.labelOf = [dateAt](double at) { return dateAt(at).substr(0, 10); };
-        addGraph("history", std::move(data), {-0.5, std::max(1.5, used.size() - 0.5), 4});
+        addGraph("history", std::move(data), {-0.5, std::max(1.5, used.size() - 0.5), 1});
         if (used.empty())
             say("No session with enough runs yet.", kWidth / 2, kGraphY + kGraphH / 2, 0.5f, kGraphW, kWhite, 0.6f);
         else
-            say(fmt::format("{} session{}, latest {:.1f}{}", used.size(), used.size() == 1 ? "" : "s", used.back()->accuracy(),
+            say(fmt::format("{} session{}, latest {:.0f}{}", used.size(), used.size() == 1 ? "" : "s", score::total(*used.back()).performance(),
                     used.back()->missCount ? ", average miss " + store::amount(used.back()->missSum / used.back()->missCount) : ""),
                 kWidth / 2, 40.f, 0.5f, kWidth - 160.f, kWhite, 0.55f);
-        say("0 to 100, like the all-time accuracy. Sessions on other start positions can't be compared as well.", kWidth / 2, 22.f, 0.5f, kWidth - 30.f);
+        say("100 is how you usually played when that session began, so it moves along as you get better.", kWidth / 2, 22.f, 0.5f, kWidth - 30.f);
     }
 
     // A list where every row has something on the left and something on the right.

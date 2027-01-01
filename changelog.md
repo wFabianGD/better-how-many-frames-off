@@ -1,6 +1,11 @@
+# v1.9.1
+
+- The history shows the performance of every session instead of the accuracy.
+- The history can be zoomed and scrolled like the session graph, also with only a few sessions.
+
 # v1.9.0
 
-- New scale for the all-time accuracy and the history: dying half as often is always 10 points more. Before, almost everything was between 90 and 99. **Your numbers are lower than before because of that, you didn't get worse.**
+- New scale for the all-time accuracy: dying half as often is always 10 points more. Before, almost everything was between 90 and 99. **Your numbers are lower than before because of that, you didn't get worse.**
 - Newer runs count more for the all-time accuracy, and every start position shows its best value so far.
 - Near misses don't give points any more. How far off you are is its own number now: the average miss.
 

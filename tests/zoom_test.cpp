@@ -27,6 +27,10 @@ int main() {
         CHECK(near(v.span(), 5));
         v.zoom(3, 1000);
         CHECK(v.whole() && near(v.from, 0) && near(v.to, 60));
+        // The history with only 3 sessions: can still be zoomed in to a single one.
+        View history(-0.5, 2.5, 1);
+        for (int i = 0; i < 20; ++i) history.zoom(2, 0.8);
+        CHECK(!history.whole() && near(history.span(), 1) && history.from <= 2 && history.to >= 2);
         View small(0, 3, 5);
         small.zoom(1, 0.1);
         CHECK(small.whole());

@@ -61,7 +61,6 @@ The replay runs after you're already dead, so it can't change your attempt. Only
 - It only counts whether you got past. How far off your misses are is its own number, the average miss.
 - A place you've died at only once counts for that death, but not for the times you got past it.
 - With fewer than about 200 runs it still goes up a bit by itself, as it gets to know the places you die at. Below 50 runs it's grey.
-- The history tab shows every session on the same scale.
 
 The numbers of a **session** compare you with yourself instead. 100 is how you usually play the same parts, higher is better:
 
@@ -71,6 +70,7 @@ The numbers of a **session** compare you with yourself instead. 100 is how you u
 
 Some details:
 
+- The history tab shows the performance of every session. Each one is compared with what was normal when it began, so it moves along as you get better. For your progress over a long time, look at the all-time accuracy.
 - What's normal is worked out when a session starts, from your older runs, and newer ones count more. Without at least 20 older runs from a start position, it's compared with your first runs there in this session.
 - Every point on the graph is the last 5 minutes together, or up to 10 if there were few runs. There is a gap where that's not enough to say anything.
 - Zoom the graph with the mouse wheel or two fingers, and drag it left and right. Hover over it or tap it for the exact values.
