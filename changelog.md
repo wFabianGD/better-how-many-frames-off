@@ -1,3 +1,9 @@
+# v1.7.1
+
+- The graphs can be zoomed with the mouse wheel (or two fingers) and dragged left and right. The height follows what's in view, and "Show all" goes back.
+- Hover over a graph, or tap it, to see the exact values there.
+- Fixed the lines going over the edge of the graph.
+
 # v1.7.0
 
 - New Performance menu in the pause menu, with a graph of how well you're playing this session: performance, accuracy and consistency, compared with how you usually play the same parts. Breaks are marked, and older sessions stay.

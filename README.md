@@ -61,6 +61,7 @@ Some details:
 
 - What's normal is worked out when a session starts, from your older runs, and newer ones count more. Without at least 20 older runs from a start position, it's compared with your first runs there in this session.
 - Every point on the graph is the last 5 minutes together, or up to 10 if there were few runs. There is a gap where that's not enough to say anything.
+- Zoom the graph with the mouse wheel or two fingers, and drag it left and right. Hover over it or tap it for the exact values.
 - A session is one level. It goes on if you come back within 10 minutes. 2 minutes or more without playing is a break.
 - The break hint compares the last 8 minutes with your best 10 since the last break. In simulated 2-hour sessions where nothing really got worse, it was still wrong in up to 1% (Low), 5% (Medium) and 20% (High) of them.
 - Practicing something new or playing differently on purpose also lowers the score. It can't tell that from being tired.
@@ -101,7 +102,7 @@ cmake --build D:\hfb81 --config RelWithDebInfo --parallel
 
 - `src/gd_versions.hpp` has the differences between the two Geometry Dash versions. Write new code with the 2.2091 names. If a field has another name in 2.2081, add it there.
 - `mod.json` is written for 2.2091. CMake makes the 2.2081 copy of it.
-- `tests/stats_test.cpp` and `tests/score_test.cpp` test the stats and the scores without the game.
+- `tests/stats_test.cpp`, `tests/score_test.cpp` and `tests/zoom_test.cpp` test the stats, the scores and the graph's zoom without the game.
 - GitHub Actions builds both versions on every push. Pushing a version tag, like `v1.6.0`, puts both files in a release.
 
 ## Contact

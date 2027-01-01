@@ -1,4 +1,5 @@
 #include "session_menu.hpp"
+#include "graph.hpp"
 #include "store.hpp"
 #include "ui.hpp"
 
@@ -37,71 +38,15 @@ std::string lengthOf(double minutes) {
     return m < 60 ? fmt::format("{} min", m) : fmt::format("{} h {} min", m / 60, m % 60);
 }
 
-ccColor4F solid(ccColor3B c, float alpha = 1.f) { return {c.r / 255.f * alpha, c.g / 255.f * alpha, c.b / 255.f * alpha, alpha}; }
-
-struct Dot { double x, y; bool joined; };  // joined to the one before?
-struct Line { std::vector<Dot> dots; ccColor3B color; float width; };
-
-// Draws lines with a scale that fits them. `normal` is drawn dashed.
-struct Graph {
-    CCNode* on;
-    double from = 0, to = 1, low = 90, high = 110;
-    std::optional<double> normal;
-    CCDrawNode* draw = CCDrawNode::create();
-
-    float x(double v) const { return kGraphX + static_cast<float>((v - from) / (to - from)) * kGraphW; }
-    float y(double v) const { return kGraphY + static_cast<float>((std::clamp(v, low, high) - low) / (high - low)) * kGraphH; }
-
-    void fit(std::vector<Line> const& lines, double least, double most) {
-        double lo = normal ? *normal - 10 : 1e9, hi = normal ? *normal + 10 : -1e9;
-        for (auto& l : lines) for (auto& d : l.dots) { lo = std::min(lo, d.y); hi = std::max(hi, d.y); }
-        double step = hi - lo > 80 ? 20 : 10;
-        low = std::max(least, std::floor(lo / step) * step);
-        high = std::min(most, std::ceil(hi / step) * step);
-        if (high - low < step) { if (high + step <= most) high += step; else low -= step; }
-    }
-
-    void background() {
-        auto back = CCLayerColor::create({0, 0, 0, 90}, kGraphW, kGraphH);
-        back->setPosition({kGraphX, kGraphY});
-        on->addChild(back);
-        double step = high - low > 80 ? 40 : high - low > 40 ? 20 : 10;
-        for (double v = std::ceil(low / step) * step; v <= high + 0.01; v += step) {
-            on->addChild(text(fmt::format("{:.0f}", v), "chatFont.fnt", 0.45f, {kGraphX - 4.f, y(v)}, 1.f, 30.f, kGrey));
-            if (!normal || v != *normal) draw->drawSegment({kGraphX, y(v)}, {kGraphX + kGraphW, y(v)}, 0.2f, solid(kWhite, 0.15f));
-        }
-        if (normal)
-            for (float at = kGraphX; at < kGraphX + kGraphW - 3.f; at += 8.f)
-                draw->drawSegment({at, y(*normal)}, {at + 4.f, y(*normal)}, 0.3f, solid(kWhite, 0.5f));
-        on->addChild(draw, 1);
-    }
-
-    void label(double at, std::string const& s) {
-        on->addChild(text(s, "chatFont.fnt", 0.45f, {x(at), kGraphY - 7.f}, 0.5f, 60.f, kGrey));
-    }
-
-    void stripe(double at) {
-        auto s = CCLayerColor::create({170, 170, 170, 90}, 4.f, kGraphH);
-        s->setPosition({x(at) - 2.f, kGraphY});
-        on->addChild(s);
-    }
-
-    void line(Line const& l, bool dots) {
-        for (size_t i = 0; i < l.dots.size(); ++i) {
-            CCPoint at = {x(l.dots[i].x), y(l.dots[i].y)};
-            if (i && l.dots[i].joined) draw->drawSegment({x(l.dots[i - 1].x), y(l.dots[i - 1].y)}, at, l.width, solid(l.color));
-            bool alone = !l.dots[i].joined && (i + 1 == l.dots.size() || !l.dots[i + 1].joined);
-            if (dots || alone) draw->drawDot(at, l.width + 1.f, solid(l.color));
-        }
-    }
-};
-
 class SessionMenu : public Popup {
     enum Tab { Now, History, AllTime, Influences };
     int m_tab = Now;
     size_t m_session = 0;
     CCNode* m_content = nullptr;
     CCMenu* m_menu = nullptr;
+    CCNode* m_showAll = nullptr;  // only there while zoomed in
+    std::string m_graph;  // which graph `m_view` belongs to
+    zoom::View m_view;    // stays when the menu is drawn again
     std::optional<std::vector<score::Influence>> m_influences;  // reads every level, so only once
 
     // Not right away: that would delete the button that's still being clicked.
@@ -132,6 +77,23 @@ class SessionMenu : public Popup {
                 {kWidth / 2 + 92.f * (i - 1.5f), 222.f}, [this, i] { m_tab = i; });
     }
 
+    void addGraph(std::string const& which, GraphData data, zoom::View whole) {
+        if (m_graph == which) whole.show(m_view.from, m_view.span());
+        m_graph = which;
+        m_view = whole;
+        auto graph = Graph::create({kGraphW, kGraphH}, std::move(data), whole, [this](zoom::View const& v) {
+            m_view = v;
+            if (m_showAll) m_showAll->setVisible(!v.whole());
+        });
+        graph->setPosition({kGraphX, kGraphY});
+        m_content->addChild(graph);
+        m_showAll = CCMenuItemExt::createSpriteExtra(ButtonSprite::create("Show all", 56, true, "bigFont.fnt", "GJ_button_04.png", 16.f, 0.4f),
+            [graph](auto) { graph->showAll(); });
+        m_showAll->setPosition({kWidth - 40.f, 43.f});
+        m_showAll->setVisible(!whole.whole());
+        m_menu->addChild(m_showAll);
+    }
+
     // A small number that also turns its line on and off.
     void toggle(char const* name, char const* key, std::string const& value, float x, ccColor3B color) {
         bool on = shown(key);
@@ -160,25 +122,30 @@ class SessionMenu : public Popup {
         toggle("Accuracy", "show-accuracy", sum.enough() ? fmt::format("{:.0f}", sum.accuracy()) : "-", 250.f, kGreen);
         toggle("Consistency", "show-consistency", sum.hasConsistency() ? fmt::format("{:.0f}", sum.consistency()) : "learning", 355.f, kBlue);
 
-        std::vector<Line> lines = {{{}, kGreen, 0.5f}, {{}, kBlue, 0.5f}, {{}, kWhite, 1.1f}};
+        GraphData data;
+        data.lines = {{"Accuracy", kGreen, 0.5f, {}}, {"Consistency", kBlue, 0.5f, {}}, {"Performance", kWhite, 1.1f, {}}};
+        double played = s.played / 60;
         for (size_t i = 0; i < points.size(); ++i) {
             auto& p = points[i];
             bool joined = i && p.minute - points[i - 1].minute < 1.5;
             for (auto& b : s.breaks) if (i && b.at > points[i - 1].minute - 0.5 && b.at < p.minute - 0.5) joined = false;
-            if (shown("show-accuracy")) lines[0].dots.push_back({p.minute, p.sum.accuracy(), joined});
+            double at = std::min(p.minute, played);  // the last minute isn't over yet
+            if (shown("show-accuracy")) data.lines[0].dots.push_back({at, p.sum.accuracy(), joined});
             if (shown("show-consistency") && p.sum.hasConsistency())
-                lines[1].dots.push_back({p.minute, p.sum.consistency(), joined && points[i - 1].sum.hasConsistency()});
-            lines[2].dots.push_back({p.minute, p.sum.performance(), joined});
+                data.lines[1].dots.push_back({at, p.sum.consistency(), joined && points[i - 1].sum.hasConsistency()});
+            data.lines[2].dots.push_back({at, p.sum.performance(), joined});
         }
-        Graph g{m_content};
-        g.to = std::max(10.0, s.played / 60);
-        g.normal = 100;
-        g.fit(lines, 0, 200);
-        g.background();
-        for (auto& b : s.breaks) g.stripe(b.at);
-        for (auto& l : lines) g.line(l, false);
-        double step = g.to <= 20 ? 5 : g.to <= 60 ? 10 : g.to <= 180 ? 30 : 60;
-        for (double at = 0; at <= g.to; at += step) g.label(at, at == 0 ? "0 min" : fmt::format("{:.0f}", at));
+        for (auto& b : s.breaks) data.stripes.push_back(b.at);
+        data.normal = 100;
+        data.titleOf = [](double at) { return fmt::format("{:.0f} min", at); };
+        data.labelsAt = [](zoom::View const& v) {
+            std::vector<double> out;
+            double step = zoom::minutesApart(v.span(), 8);
+            for (double at = std::ceil(v.from / step - 0.001) * step; at <= v.to + 0.001; at += step) out.push_back(at);
+            return out;
+        };
+        data.labelOf = [](double at) { return at == 0 ? std::string("0 min") : fmt::format("{:.0f}", at); };
+        addGraph(fmt::format("session {}", m_session), std::move(data), {0, std::max(10.0, played), 5});
         if (points.empty())
             say(current ? "Nothing to show yet. Keep playing, practice mode doesn't count." : "Too few runs for a graph.",
                 kGraphX + kGraphW / 2, kGraphY + kGraphH / 2 + 12.f, 0.5f, kGraphW - 20.f, kWhite, 0.6f);
@@ -186,13 +153,13 @@ class SessionMenu : public Popup {
         auto tired = current ? store::tired() : std::nullopt;
         if (tired)
             say(fmt::format("{:.0f}% below your best stretch for {} min. A break could help.", tired->below, tired->minutes),
-                kWidth / 2, 43.f, 0.5f, kWidth - 40.f, kOrange, 0.6f);
+                kWidth / 2, 43.f, 0.5f, kWidth - 150.f, kOrange, 0.6f);
         else if (s.provisional())
-            say("No older runs to compare with, so this is compared with how you began.", kWidth / 2, 43.f, 0.5f, kWidth - 40.f);
+            say("No older runs to compare with, so this is compared with how you began.", kWidth / 2, 43.f, 0.5f, kWidth - 150.f);
         else if (!s.breaks.empty())
-            say("Grey stripes are breaks. 100 is how you usually play these parts.", kWidth / 2, 43.f, 0.5f, kWidth - 40.f);
+            say("Grey stripes are breaks. 100 is how you usually play these parts.", kWidth / 2, 43.f, 0.5f, kWidth - 150.f);
         else
-            say("100 is how you usually play these parts.", kWidth / 2, 43.f, 0.5f, kWidth - 40.f);
+            say("100 is how you usually play these parts.", kWidth / 2, 43.f, 0.5f, kWidth - 150.f);
 
         int runs = 0;
         for (auto& m : s.minutes) runs += m.runs;
@@ -213,29 +180,40 @@ class SessionMenu : public Popup {
     }
 
     void addHistory() {
-        std::vector<Line> lines = {{{}, kGreen, 0.8f}};
+        GraphData data;
+        data.lines = {{"Accuracy", kGreen, 0.8f, {}}};
         std::vector<score::Session const*> used;
         for (auto& s : store::sessions()) {
             if (s.attempts < 50) continue;
-            lines[0].dots.push_back({static_cast<double>(used.size()), s.accuracy(), !used.empty()});
+            data.lines[0].dots.push_back({static_cast<double>(used.size()), s.accuracy(), !used.empty()});
             used.push_back(&s);
         }
         m_content->addChild(text("Accuracy of every session", "bigFont.fnt", 0.45f, {kWidth / 2, 190.f}, 0.5f, 300.f));
-        Graph g{m_content};
-        g.from = -0.5;
-        g.to = std::max(1.5, used.size() - 0.5);
-        if (used.empty()) { g.low = 50; g.high = 100; }
-        else g.fit(lines, 0, 100);
-        g.background();
-        g.line(lines[0], used.size() < 60);
-        if (used.empty()) {
+        std::vector<std::string> dates;
+        for (auto s : used) dates.push_back(dateOf(s->start));
+        auto dateAt = [dates](double at) {
+            auto i = static_cast<size_t>(std::max(0.0, std::round(at)));
+            return i < dates.size() ? dates[i] : std::string();
+        };
+        data.most = 100;
+        data.dots = true;
+        data.decimals = 1;
+        data.titleOf = dateAt;
+        // The first and the last day in view, when there's room for both.
+        data.labelsAt = [count = used.size()](zoom::View const& v) {
+            std::vector<double> out;
+            double first = std::max(0.0, std::ceil(v.from)), last = std::min(count - 1.0, std::floor(v.to));
+            if (count && first <= last) out.push_back(first);
+            if (count && first < last) out.push_back(last);
+            return out;
+        };
+        data.labelOf = [dateAt](double at) { return dateAt(at).substr(0, 10); };
+        addGraph("history", std::move(data), {-0.5, std::max(1.5, used.size() - 0.5), 4});
+        if (used.empty())
             say("No session with enough runs yet.", kWidth / 2, kGraphY + kGraphH / 2, 0.5f, kGraphW, kWhite, 0.6f);
-        } else {
-            g.label(0, dateOf(used.front()->start).substr(0, 10));
-            if (used.size() > 1) g.label(used.size() - 1.0, dateOf(used.back()->start).substr(0, 10));
+        else
             say(fmt::format("{} session{}, latest {:.1f}", used.size(), used.size() == 1 ? "" : "s", used.back()->accuracy()),
-                kWidth / 2, 40.f, 0.5f, kWidth - 40.f, kWhite, 0.55f);
-        }
+                kWidth / 2, 40.f, 0.5f, kWidth - 160.f, kWhite, 0.55f);
         say("0 to 100, like the all-time accuracy. Sessions on other start positions can't be compared as well.", kWidth / 2, 22.f, 0.5f, kWidth - 30.f);
     }
 
@@ -308,6 +286,7 @@ class SessionMenu : public Popup {
 
     void refresh() {
         if (m_content) m_content->removeFromParent();
+        m_showAll = nullptr;
         m_content = CCNode::create();
         m_mainLayer->addChild(m_content);
         m_menu = CCMenu::create();
@@ -325,7 +304,7 @@ class SessionMenu : public Popup {
             "Cancel", "Delete", [self = Ref(this)](auto, bool sure) {
                 if (!sure) return;
                 store::resetSessions();
-                self->change([self] { self->m_session = 0; self->m_influences.reset(); });
+                self->change([self] { self->m_session = 0; self->m_graph.clear(); self->m_influences.reset(); });
             });
     }
 
