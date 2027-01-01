@@ -21,27 +21,56 @@ static void play(Session& s, int minutes, int fails) {
 }
 
 int main() {
-    {   // Near misses
-        CHECK(near(nearMiss(0), 0.5));
-        CHECK(near(nearMiss(-2), 0.25));
-        CHECK(near(nearMiss(9), 0));
+    {   // The scale: half as many fails are always 10 points more
+        CHECK(near(stretched(0, 0), 0) && near(stretched(7, 7), 0) && near(stretched(0, 1e9), 100));
+        for (double share : {0.5, 0.2, 0.05, 0.01})
+            CHECK(near(stretched(1e6 * share / 2, 1e6) - stretched(1e6 * share, 1e6), 10, 0.01));
+        CHECK(stretched(0, 10) < 50);
     }
-    {   // Accuracy: 3 of 4 got past, the miss was 2 ticks late
+    {   // Accuracy: 2 of 4 got past
         Start s;
-        s.runs = {500, 100, -300, stats::kFinished};
-        s.runs[0] = -500;
-        stats::addMiss(s, false, {95, 2.0, 100}, 10);
+        s.runs = {-500, 100, 101, stats::kFinished};
         auto a = accuracy(s);
-        CHECK(a.attempts == 4 && a.runs == 4);
-        CHECK(near(a.percent(), 100 * 3.25 / 4));
-        CHECK(accuracy(Start{}).attempts == 0);
-        // Quitting before or at the place says nothing about it.
-        s.runs.push_back(-100);
-        s.runs.push_back(-50);
-        CHECK(accuracy(s).attempts == 4);
+        double f = std::pow(0.5, 1 / kRunHalfLife);
+        CHECK(a.runs == 4 && near(a.attempts, 1 + f + f * f + f * f * f) && near(a.fails, f + f * f));
+        CHECK(accuracy(Start{}).attempts == 0 && !bestAccuracy(s));
+        // How far off a miss was doesn't change the score, it's a number of its own.
+        stats::addMiss(s, false, {95, 2.0, 100}, 10);
+        stats::addMiss(s, false, {95, -1.0, 101}, 10);
+        CHECK(near(accuracy(s).percent(), a.percent()));
         stats::Level level;
+        CHECK(!averageMiss(level));
         level.starts = {s, s};
-        CHECK(accuracy(level).attempts == 8 && near(accuracy(level).percent(), a.percent()));
+        CHECK(near(*averageMiss(level), 1.5));
+        CHECK(near(accuracy(level).attempts, 2 * a.attempts) && accuracy(level).runs == 8);
+        // Quitting before or at the place says nothing about it.
+        Start quit = s;
+        quit.runs.insert(quit.runs.begin(), {-100, -50});
+        CHECK(near(accuracy(quit).attempts, a.attempts));
+        // One death somewhere new is a fail, not a whole new place you always got past.
+        Start once = s;
+        once.runs.insert(once.runs.begin(), 300);
+        CHECK(accuracy(once).percent() < a.percent() + 5 && accuracy(once).attempts < a.attempts + 2.01);
+    }
+    {   // Someone who starts dying half as often gains about 10 points, and the best value remembers it
+        std::mt19937 random(3);
+        auto play = [&](Start& s, int runs, double fail) {
+            std::uniform_real_distribution<double> chance(0, 1);
+            for (int i = 0; i < runs; ++i) {
+                int end = stats::kFinished;
+                for (int place = 1; place <= 15 && end == stats::kFinished; ++place) if (chance(random) < fail) end = place * 50;
+                s.runs.push_back(end);
+            }
+        };
+        Start s;
+        play(s, 1500, 0.12);
+        double before = accuracy(s).percent();
+        CHECK(near(before, 30.6, 2));
+        play(s, 1500, 0.06);
+        double after = accuracy(s).percent();
+        CHECK(near(after - before, 10, 2.5));
+        play(s, 1500, 0.2);
+        CHECK(accuracy(s).percent() < after - 12 && *bestAccuracy(s) >= after - 1 && *bestAccuracy(s) < after + 4);
     }
     {   // Zones: close deaths are one place, but not an endless one
         Start s;
@@ -139,10 +168,11 @@ int main() {
         noteTime(s, 5);
         CHECK(s.breaks.size() == 1);
         addRun(s, {1, 0.5, 1, 0, 0});
-        CHECK(near(s.accuracy(), 0));
-        s.nearPoints = 0.4;
-        s.nearCount = 1;
-        CHECK(near(s.accuracy(), 40) && !s.provisional());
+        CHECK(near(s.accuracy(), 0) && !s.provisional());
+        Session good = s;
+        good.attempts = 100;
+        good.fails = 10;
+        CHECK(near(good.accuracy(), stretched(10, 100)));
         noteTime(s, s.last + 200);
         noteTime(s, s.last + 200);
         CHECK(s.breaks.size() == 1 && near(s.breaks[0].minutes, 5 + 400 / 60.0));

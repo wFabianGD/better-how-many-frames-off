@@ -21,9 +21,10 @@ using stats::Start;
 using stats::Zone;
 
 constexpr double kTPS = 240;
-constexpr double kNearMiss = 4.0;       // misses smaller than this many ticks still get part of a point
+constexpr double kPerHalving = 10;      // points on the accuracy scale for dying half as often
+constexpr int kBestFrom = 50;           // no best value from fewer runs
 constexpr int kNormalRuns = 20;         // no normal value for a start position from fewer runs
-constexpr double kRunHalfLife = 200;    // a run this many runs ago counts half for your normal value
+constexpr double kRunHalfLife = 200;    // a run this many runs ago counts half
 constexpr int kMinHits = 10;            // no consistency for a click you've made fewer times
 constexpr double kMinShare = 0.5;       // or in a smaller part of the runs: that's spam, not timing
 constexpr double kMinNormalOff = 0.1;   // in ticks, so a perfect macro doesn't divide by zero
@@ -56,44 +57,75 @@ inline std::vector<Zone> zonesOf(Start const& start) {
 
 // ---------- All-time accuracy ----------
 
+// The scale for the accuracy: 0 = you die every time you get to a place you've died at, and dying half
+// as often is always kPerHalving points more. As a plain percentage everything would be between 90
+// and 99. The half keeps a few lucky runs from being a perfect score.
+inline double stretched(double fails, double attempts) {
+    if (attempts <= 0) return 0;
+    return std::clamp(-kPerHalving * std::log2((fails + 0.5) / (attempts + 0.5)), 0.0, 100.0);
+}
+
 struct Accuracy {
-    double points = 0;
-    int attempts = 0, runs = 0;
-    double percent() const { return attempts ? 100 * points / attempts : 0; }
+    double fails = 0, attempts = 0;  // newer runs count more, so these aren't whole numbers
+    int runs = 0;
+    double percent() const { return stretched(fails, attempts); }
 };
 
-// What a miss is worth: just missed is half a point, kNearMiss ticks or more is nothing.
-inline double nearMiss(double off) { return 0.5 * std::max(0.0, 1 - std::abs(off) / kNearMiss); }
-
-// Every time you got to a place you've died at: a full point for getting past it, a part of one for
-// a near miss. Deaths that weren't measured count like the measured ones there.
-inline Accuracy accuracy(Start const& start) {
+// How often you die at the places you've died at, after the first `count` runs. Like for the sessions,
+// a place you died at only once counts for that death, but not for every time you got past it: or
+// every death somewhere new would make the score better.
+inline Accuracy accuracyAfter(std::vector<int> const& runs, std::vector<Zone> const& zones, int count) {
     Accuracy out;
-    out.runs = static_cast<int>(start.runs.size());
-    for (auto& z : zonesOf(start)) {
-        double credit = 0;
-        int measured = 0;
-        for (auto& spot : start.spots)
-            for (auto& m : spot.misses)
-                if (m.death >= z.from && m.death <= z.to) { credit += nearMiss(m.off); ++measured; }
-        if (measured) credit /= measured;
-        for (int r : start.runs) {
-            if (std::abs(r) > z.to) { ++out.attempts; out.points += 1; }
-            else if (r >= z.from) { ++out.attempts; out.points += credit; }
+    out.runs = count;
+    double weight = 1, fade = std::pow(0.5, 1 / kRunHalfLife);
+    for (int i = count; i-- > 0; weight *= fade) {
+        int r = runs[i];
+        for (auto& z : zones) {
+            if (std::abs(r) < z.from) break;
+            bool past = std::abs(r) > z.to;
+            if (past ? z.deaths > 1 : r > 0) out.attempts += weight;
+            if (!past && r > 0) out.fails += weight;
         }
     }
     return out;
+}
+
+inline Accuracy accuracy(Start const& start) {
+    return accuracyAfter(start.runs, zonesOf(start), static_cast<int>(start.runs.size()));
 }
 
 inline Accuracy accuracy(stats::Level const& level) {
     Accuracy out;
     for (auto& s : level.starts) {
         auto a = accuracy(s);
-        out.points += a.points;
+        out.fails += a.fails;
         out.attempts += a.attempts;
         out.runs += a.runs;
     }
     return out;
+}
+
+// The best the accuracy has ever been here. Always looks at the places known today, so finding new ones
+// doesn't look like getting better.
+inline std::optional<double> bestAccuracy(Start const& start) {
+    int n = static_cast<int>(start.runs.size());
+    if (n < kBestFrom) return std::nullopt;
+    auto zones = zonesOf(start);
+    double best = accuracyAfter(start.runs, zones, n).percent();
+    for (int count = kBestFrom, step = std::max(10, n / 40); count < n; count += step)
+        best = std::max(best, accuracyAfter(start.runs, zones, count).percent());
+    return best;
+}
+
+// How far off your measured misses are on average, in ticks. Only the latest ones of each place are kept.
+inline std::optional<double> averageMiss(stats::Level const& level) {
+    double sum = 0;
+    int count = 0;
+    for (auto& start : level.starts)
+        for (auto& spot : start.spots)
+            for (auto& m : spot.misses) { sum += std::abs(m.off); ++count; }
+    if (!count) return std::nullopt;
+    return sum / count;
 }
 
 // ---------- What's normal for you ----------
@@ -238,8 +270,8 @@ struct Session {
     double played = 0;              // seconds
     double fresh = 0;               // expected fails that are only known from this session
     int attempts = 0, fails = 0;    // for the accuracy from 0 to 100
-    double nearPoints = 0;          // from the misses that could be measured
-    int nearCount = 0;
+    double missSum = 0;             // how far off the measured misses were together, in ticks
+    int missCount = 0;
     std::vector<Minute> minutes;
     std::vector<Pause> breaks;
 
@@ -249,11 +281,8 @@ struct Session {
         for (auto& m : minutes) all += m.expected;
         return fresh > all / 2;
     }
-    // Like the all-time accuracy, but only for this session.
-    double accuracy() const {
-        double credit = nearCount ? nearPoints / nearCount : 0;
-        return attempts ? 100 * (attempts - fails * (1 - credit)) / attempts : 0;
-    }
+    // On the same scale as the all-time accuracy, but only for this session.
+    double accuracy() const { return stretched(fails, attempts); }
 };
 
 inline Minute& minuteNow(Session& s) {

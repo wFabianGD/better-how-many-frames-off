@@ -13,7 +13,7 @@ namespace {
 constexpr float kWidth = 420.f, kHeight = 270.f;
 constexpr float kGraphX = 38.f, kGraphY = 62.f, kGraphW = 368.f, kGraphH = 100.f;
 constexpr float kRowH = 18.f;
-constexpr int kFewRuns = 20;  // start positions with fewer runs are grey
+constexpr int kFewRuns = 50;  // start positions with fewer runs are grey
 
 constexpr ccColor3B kWhite = {255, 255, 255}, kGreen = {120, 230, 120}, kBlue = {110, 200, 255}, kOrange = {255, 160, 70};
 
@@ -212,7 +212,8 @@ class SessionMenu : public Popup {
         if (used.empty())
             say("No session with enough runs yet.", kWidth / 2, kGraphY + kGraphH / 2, 0.5f, kGraphW, kWhite, 0.6f);
         else
-            say(fmt::format("{} session{}, latest {:.1f}", used.size(), used.size() == 1 ? "" : "s", used.back()->accuracy()),
+            say(fmt::format("{} session{}, latest {:.1f}{}", used.size(), used.size() == 1 ? "" : "s", used.back()->accuracy(),
+                    used.back()->missCount ? ", average miss " + store::amount(used.back()->missSum / used.back()->missCount) : ""),
                 kWidth / 2, 40.f, 0.5f, kWidth - 160.f, kWhite, 0.55f);
         say("0 to 100, like the all-time accuracy. Sessions on other start positions can't be compared as well.", kWidth / 2, 22.f, 0.5f, kWidth - 30.f);
     }
@@ -245,13 +246,14 @@ class SessionMenu : public Popup {
     void addAllTime() {
         auto& level = store::current();
         auto a = score::accuracy(level);
-        if (!a.attempts) {
+        if (a.attempts <= 0) {
             say("No runs yet. Practice mode doesn't count.", kWidth / 2, kHeight / 2, 0.5f, kWidth - 40.f, kWhite, 0.7f);
             return;
         }
         m_content->addChild(text(fmt::format("{:.1f}", a.percent()), "bigFont.fnt", 1.1f, {82.f, 140.f}, 0.5f, 120.f, a.runs < kFewRuns ? kGrey : kGreen));
         say("Accuracy, all time", 82.f, 112.f, 0.5f, 130.f, kWhite, 0.6f);
         say(fmt::format("{} runs", a.runs), 82.f, 98.f, 0.5f, 130.f);
+        if (auto miss = score::averageMiss(level)) say("average miss: " + store::amount(*miss), 82.f, 80.f, 0.5f, 140.f, kWhite, 0.55f);
 
         std::vector<stats::Start const*> starts;
         for (auto& s : level.starts) if (!s.runs.empty()) starts.push_back(&s);
@@ -259,13 +261,15 @@ class SessionMenu : public Popup {
         std::vector<Row> rows;
         for (auto s : starts) {
             auto one = score::accuracy(*s);
-            if (!one.attempts) continue;
+            if (one.attempts <= 0) continue;
+            auto best = score::bestAccuracy(*s);
             rows.push_back({fmt::format("from {:.1f}%  ({} run{})", s->percent, one.runs, one.runs == 1 ? "" : "s"),
-                fmt::format("{:.1f}", one.percent()), one.runs < kFewRuns ? kGrey : kWhite});
+                best ? fmt::format("{:.1f}  (best {:.1f})", one.percent(), *best) : fmt::format("{:.1f}", one.percent()),
+                one.runs < kFewRuns ? kGrey : kWhite});
         }
         addList(rows, 160.f, 238.f, 46.f, 206.f);
-        say("How often you get past the places you've died at. A near miss counts for a part.", kWidth / 2, 30.f, 0.5f, kWidth - 30.f);
-        say(fmt::format("Grey: fewer than {} runs", kFewRuns), kWidth / 2, 18.f, 0.5f, kWidth - 30.f);
+        say("Dying half as often where you've died before is 10 points more. Newer runs count more.", kWidth / 2, 30.f, 0.5f, kWidth - 30.f);
+        say(fmt::format("Grey: fewer than {} runs, still settling", kFewRuns), kWidth / 2, 18.f, 0.5f, kWidth - 30.f);
     }
 
     void addInfluences() {

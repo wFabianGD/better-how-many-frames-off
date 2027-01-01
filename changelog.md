@@ -1,3 +1,9 @@
+# v1.9.0
+
+- New scale for the all-time accuracy and the history: dying half as often is always 10 points more. Before, almost everything was between 90 and 99. **Your numbers are lower than before because of that, you didn't get worse.**
+- Newer runs count more for the all-time accuracy, and every start position shows its best value so far.
+- Near misses don't give points any more. How far off you are is its own number now: the average miss.
+
 # v1.8.0
 
 - No more freeze after a death: the calculation is spread over many frames instead of one. The results are the same, and the popup shows up a moment later. New setting: Balanced or Smooth.

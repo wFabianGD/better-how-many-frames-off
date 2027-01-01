@@ -55,7 +55,13 @@ The replay runs after you're already dead, so it can't change your attempt. Only
 
 ## How the scores work
 
-**All-time accuracy** goes from 0 to 100. Every time you get to a place you've died at counts as one attempt. Getting past it is a full point, and a miss is `0.5 * (1 - ticks off / 4)` points, so nothing from 4 ticks on. Deaths that weren't measured count like the average measured miss at that place. It doesn't depend on your frame window setting.
+**All-time accuracy** goes from 0 to 100. Every time you get to a place you've died at counts as one attempt, and it's about how often you die there: `-10 * log2(deaths / attempts)`. So 0 means you die every time, and **dying half as often is always 10 points more**. A plain percentage would be between 90 and 99 almost all the time and hardly move.
+
+- Newer runs count more: one from 200 runs ago counts half. So it shows how you play now, and next to it is the best it has been for each start position, with at least 50 runs.
+- It only counts whether you got past. How far off your misses are is its own number, the average miss.
+- A place you've died at only once counts for that death, but not for the times you got past it.
+- With fewer than about 200 runs it still goes up a bit by itself, as it gets to know the places you die at. Below 50 runs it's grey.
+- The history tab shows every session on the same scale.
 
 The numbers of a **session** compare you with yourself instead. 100 is how you usually play the same parts, higher is better:
 

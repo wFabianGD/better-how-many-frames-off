@@ -106,8 +106,9 @@ std::vector<score::Session> sessionsFromJson(matjson::Value const& json) {
         s.fresh = num(v, "fresh");
         s.attempts = static_cast<int>(num(v, "attempts"));
         s.fails = static_cast<int>(num(v, "fails"));
-        s.nearPoints = num(v, "nearPoints");
-        s.nearCount = static_cast<int>(num(v, "nearCount"));
+        s.missCount = static_cast<int>(num(v, "nearCount"));
+        // Before v1.9.0 this was saved as points, half a point minus an eighth per tick.
+        s.missSum = v.contains("missSum") ? num(v, "missSum") : std::max(0.0, 4 * s.missCount - 8 * num(v, "nearPoints"));
         each(v, "minutes", [&](matjson::Value const& x) {
             auto m = numbers(x);
             if (m.size() < 9) return;
@@ -133,8 +134,8 @@ matjson::Value sessionsToJson(std::vector<score::Session> const& sessions) {
             minutes.push(listOf({double(m.at), double(m.runs), double(m.fails), m.expected, double(m.clicks), m.off, m.seconds, double(m.frames), double(m.stutters)}));
         for (auto& b : s.breaks) breaks.push(listOf({b.at, b.minutes}));
         list.push(matjson::makeObject({{"start", static_cast<int64_t>(s.start)}, {"last", static_cast<int64_t>(s.last)}, {"played", shortened(s.played)},
-            {"fresh", shortened(s.fresh)}, {"attempts", s.attempts}, {"fails", s.fails}, {"nearPoints", shortened(s.nearPoints)},
-            {"nearCount", s.nearCount}, {"minutes", minutes}, {"breaks", breaks}}));
+            {"fresh", shortened(s.fresh)}, {"attempts", s.attempts}, {"fails", s.fails}, {"missSum", shortened(s.missSum)},
+            {"nearCount", s.missCount}, {"minutes", minutes}, {"breaks", breaks}}));
     }
     return matjson::makeObject({{"format", kFormat}, {"sessions", list}});
 }
@@ -314,8 +315,8 @@ void addRun(stats::Start& start, int end, int length, std::vector<score::Input> 
 
 void nearMiss(double off) {
     if (g_sessions.empty()) return;
-    g_sessions.back().nearPoints += score::nearMiss(off);
-    ++g_sessions.back().nearCount;
+    g_sessions.back().missSum += std::abs(off);
+    ++g_sessions.back().missCount;
 }
 
 void frame() {
