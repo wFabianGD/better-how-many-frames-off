@@ -159,9 +159,9 @@ CCNode* build(Content const& content) {
     return root;
 }
 
-void show(CCNode* parent, Content const& content) {
+// Puts the popup on the screen, and takes it away again after the time from the settings.
+static void present(CCNode* parent, CCNode* root) {
     parent->removeChildByTag(kPopupTag);
-    auto root = build(content);
     root->setTag(kPopupTag);
     root->setID("frames-off-popup"_spr);
 
@@ -181,6 +181,20 @@ void show(CCNode* parent, Content const& content) {
         CCRemoveSelf::create(),
         nullptr
     ));
+}
+
+void show(CCNode* parent, Content const& content) { present(parent, build(content)); }
+
+bool showPicture(CCNode* parent, char const* name) {
+    constexpr float kHeight = 110.f;
+    auto sprite = CCSprite::create(name);
+    if (!sprite || sprite->getContentHeight() <= 0) return false;
+    sprite->setScale(kHeight / sprite->getContentHeight());
+    auto root = CCNode::create();
+    root->setContentSize(sprite->getScaledContentSize());
+    root->addChild(sprite);
+    present(parent, root);
+    return true;
 }
 
 $on_mod(Loaded) {

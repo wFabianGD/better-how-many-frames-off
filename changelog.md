@@ -1,3 +1,7 @@
+# v1.10.0
+
+- Waltuh mode, an easter egg in the settings for when you're not even close. Off by default.
+
 # v1.9.1
 
 - The history shows the performance of every session instead of the accuracy.

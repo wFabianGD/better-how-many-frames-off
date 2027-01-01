@@ -35,6 +35,9 @@ cocos2d::CCNode* build(Content const& content);
 
 void show(cocos2d::CCNode* parent, Content const& content);
 
+// Shows a picture instead, where the popup would be. Returns false if it couldn't be loaded.
+bool showPicture(cocos2d::CCNode* parent, char const* sprite);
+
 // Lets you drag and resize the popup. Hides `behind` while it's open.
 void openEditor(cocos2d::CCNode* behind);
 

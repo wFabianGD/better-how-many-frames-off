@@ -7,7 +7,7 @@
     },
     "id": "fabiangd.better-how-many-frames-off",
     "name": "Better How Many Frames Off?",
-    "version": "v1.9.1",
+    "version": "v1.10.0",
     "description": "FabianGD's modified version of \"How Many Frames Off?\" by taiagoglazer. Adds click windows, trends, pass rates, stats for every spot you die at and a graph of how well you're playing.",
     "tags": [
         "gameplay",
@@ -271,6 +271,16 @@
                 "input": true
             }
         },
+        "easter-egg-title": {
+            "type": "title",
+            "name": "Easter egg"
+        },
+        "waltuh-mode": {
+            "type": "bool",
+            "name": "Waltuh mode",
+            "description": "Not even close. Shows a picture instead of the popup every time you're very far off.",
+            "default": false
+        },
         "updates-title": {
             "type": "title",
             "name": "Updates"
@@ -281,6 +291,9 @@
             "description": "Check FabianGD's GitHub for a newer version of this mod when you open the main menu, and install it. It loads the next time you start GD.",
             "default": true
         }
+    },
+    "resources": {
+        "sprites": ["resources/*.png"]
     },
     "developers": [
         "taiagoglazer",

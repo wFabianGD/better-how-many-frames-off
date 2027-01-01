@@ -2064,7 +2064,13 @@ void showPanel(PlayLayer* layer, std::string title, std::string subtitle, ccColo
 
 constexpr ccColor3B kFarOffColor = {255, 80, 90};  // red: a real miss, not the grey "can't measure"
 
+// Easter egg: a picture instead of "very far off", also when that popup is hidden.
+bool showWaltuh(PlayLayer* layer) {
+    return Mod::get()->getSettingValue<bool>("waltuh-mode") && panel::showPicture(layer, "waltuh.png"_spr);
+}
+
 void showFarOff(PlayLayer* layer, bool unsure) {
+    if (!unsure && showWaltuh(layer)) return;
     if (!settingShowFarOff()) { log::info("no popup: \"very far off\" is hidden in settings"); return; }
     showPanel(layer, unsure ? "probably far off" : "very far off",
         unsure ? "couldn't check every click" : "",
@@ -2133,6 +2139,7 @@ void showResult(PlayLayer* layer, Result const& r, bool unsure, std::vector<std:
 
     // Bigger miss than your frame window.
     if (!isClose(r)) {
+        if (showWaltuh(layer)) return;
         if (!settingShowFarOff()) { log::info("no popup: \"very far off\" is hidden in settings"); return; }
         showPanel(layer, "very far off", title, kFarOffColor, std::nullopt);
         return;
