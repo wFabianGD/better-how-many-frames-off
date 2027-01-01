@@ -33,7 +33,7 @@ void fadeChildren(CCNode* node, float fadeIn, float hold, float fadeOut) {
 
 // An example popup with everything you have turned on.
 Content example() {
-    Content c{store::amount(1.8) + " late", "", {255, 160, 70}, -2, 0, {}};
+    Content c{store::describe(1.8, false, false, false), "", {255, 160, 70}, -2, 0, {}};
     if (setting<bool>("show-window")) {
         c.meterEnd = -3;
         c.extra.push_back("window: " + store::amount(1.35));

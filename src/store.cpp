@@ -377,8 +377,12 @@ std::optional<score::Tired> tired() {
 void setHere(float x, float y) { g_hereX = x; g_hereY = y; }
 bool isHere(stats::Start const& s) { return stats::sameStart(s, g_hereX, g_hereY); }
 
+static std::string units() { return Mod::get()->getSettingValue<std::string>("units"); }
+static std::string inMs(double ticks) { return fmt::format("{:.1f} ms", std::abs(ticks) * 1000.0 / 240); }
+
 std::string describe(double ticks, bool release, bool missed, bool unsure) {
     auto size = (unsure ? "~" : "") + amount(ticks);
+    if (units() == "Both") size += fmt::format(" ({})", inMs(ticks));
     // You never made this input, so there is nothing to call early or late.
     if (missed) return release ? fmt::format("held {} too long", size) : fmt::format("missed click by {}", size);
     return fmt::format("{}{} {}", release ? "release " : "", size, ticks > 0 ? "late" : "early");
@@ -386,9 +390,17 @@ std::string describe(double ticks, bool release, bool missed, bool unsure) {
 
 std::string amount(double ticks) {
     ticks = std::abs(ticks);
-    if (Mod::get()->getSettingValue<bool>("milliseconds")) return fmt::format("{:.1f} ms", ticks * 1000.0 / 240);
+    if (units() == "Milliseconds") return inMs(ticks);
     auto fps = std::max<int64_t>(1, Mod::get()->getSettingValue<int64_t>("frame-rate"));
     return fmt::format("{:.2f} frames", ticks * static_cast<double>(fps) / 240);
+}
+
+// Before v1.11.0 there was only a switch for milliseconds.
+$on_mod(Loaded) {
+    auto mod = Mod::get();
+    if (mod->setSavedValue("units-moved", true)) return;
+    if (auto old = mod->getSavedSettingsData().get("milliseconds"); old.isOk() && old.unwrap().asBool().unwrapOr(false))
+        mod->setSettingValue<std::string>("units", "Milliseconds");
 }
 
 }

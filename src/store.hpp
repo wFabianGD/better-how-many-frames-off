@@ -37,10 +37,10 @@ std::optional<score::Tired> tired();        // would a break help? Follows the s
 void setHere(float x, float y);
 bool isHere(stats::Start const& start);
 
-// "1.60 frames late", "release 1.60 frames early", "missed click by 1.60 frames"...
+// "1.60 frames late", "release 1.60 frames early", "missed click by 1.60 frames (6.7 ms)"...
 std::string describe(double ticks, bool release, bool missed, bool unsure);
 
-// "1.60 frames" or "6.7 ms", whichever the settings ask for. Ignores the sign.
+// "1.60 frames" or "6.7 ms", whichever the settings ask for (frames for both, to keep it short). Ignores the sign.
 std::string amount(double ticks);
 
 }

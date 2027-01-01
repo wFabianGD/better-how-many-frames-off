@@ -7,7 +7,7 @@
     },
     "id": "fabiangd.better-how-many-frames-off",
     "name": "Better How Many Frames Off?",
-    "version": "v1.10.0",
+    "version": "v1.11.0",
     "description": "FabianGD's modified version of \"How Many Frames Off?\" by taiagoglazer. Adds click windows, trends, pass rates, stats for every spot you die at and a graph of how well you're playing.",
     "tags": [
         "gameplay",
@@ -155,11 +155,12 @@
                 "input": true
             }
         },
-        "milliseconds": {
-            "type": "bool",
-            "name": "Show milliseconds",
-            "description": "Say how many milliseconds you were off instead of frames, like \"17.4 ms late\". The frame window setting still counts in frames.",
-            "default": false
+        "units": {
+            "type": "string",
+            "name": "Show misses in",
+            "description": "Frames: \"1.80 frames late\". Milliseconds: \"7.5 ms late\". Both: \"1.80 frames (7.5 ms) late\", with the smaller lines and the menus in frames. The frame window setting always counts in frames.",
+            "default": "Frames",
+            "one-of": ["Frames", "Milliseconds", "Both"]
         },
         "when-to-show-title": {
             "type": "title",

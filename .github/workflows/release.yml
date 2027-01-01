@@ -27,7 +27,7 @@ jobs:
           for try in $(seq 1 50); do
             for c in $(git rev-list -n 20 HEAD); do
               # Only a commit with exactly the same mod files counts.
-              git diff --quiet "$c" HEAD -- src mod.json CMakeLists.txt about.md changelog.md logo.png || continue
+              git diff --quiet "$c" HEAD -- src mod.json CMakeLists.txt about.md changelog.md logo.png resources || continue
               id=$(gh run list --workflow build.yml --commit "$c" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
               if [ -n "$id" ]; then
                 echo "Using build $id of $c"

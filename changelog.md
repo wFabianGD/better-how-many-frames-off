@@ -1,3 +1,8 @@
+# v1.11.0
+
+- The popup can show frames and milliseconds together, like "1.80 frames (7.5 ms) late". Choose Frames, Milliseconds or Both in the settings.
+- New logo.
+
 # v1.10.0
 
 - Waltuh mode, an easter egg in the settings for when you're not even close. Off by default.
